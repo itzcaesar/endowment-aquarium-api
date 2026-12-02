@@ -1,6 +1,7 @@
 node_modules
-dist
+**/dist
 coverage
 package-lock.json
 MASTER_SPEC.md
+apps/game-api/public/dashboard
 

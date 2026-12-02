@@ -1,4 +1,4 @@
-import { accessoryCodes, colorCodeSchema, nikSchema, tierCodeSchema } from '@telu/contracts';
+import { accessoryCodeSchema, colorCodeSchema, nikSchema, tierCodeSchema } from '@telu/contracts';
 import { z } from 'zod';
 
 const reason = z.string().trim().max(500).optional();
@@ -7,7 +7,11 @@ const pageQuery = {
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 };
 
-export const accessoryCodeAdminSchema = z.enum(accessoryCodes);
+export const accessoryCodeAdminSchema = accessoryCodeSchema;
+const ownedAccessoryAdminSchema = accessoryCodeSchema.refine(
+  (value) => value !== 'NONE',
+  'NONE bukan aksesoris yang dapat diberikan',
+);
 
 export const fishListQuerySchema = z.object({
   ...pageQuery,
@@ -15,6 +19,8 @@ export const fishListQuerySchema = z.object({
   tier: tierCodeSchema.optional(),
   species: z.string().trim().max(50).optional(),
   status: z.enum(['active', 'inactive', 'all']).default('active'),
+  source: z.enum(['all', 'endowment_sync', 'donation', 'admin']).default('all'),
+  mood: z.enum(['all', 'hungry', 'neutral', 'happy']).default('all'),
   donorId: z.uuid().optional(),
 });
 
@@ -59,6 +65,7 @@ export const donorListQuerySchema = z.object({
   ...pageQuery,
   search: z.string().trim().max(100).optional(),
   source: z.enum(['all', 'nik', 'webhook']).default('all'),
+  sort: z.enum(['newest', 'donation_desc', 'points_desc', 'synced_desc']).default('newest'),
 });
 
 export const donorUpdateSchema = z
@@ -76,14 +83,8 @@ export const donorUpdateSchema = z
 export const inventoryUpdateSchema = z
   .object({
     pointsDelta: z.number().int().min(-1_000_000).max(1_000_000).optional(),
-    grantAccessories: z
-      .array(accessoryCodeAdminSchema.exclude(['NONE']))
-      .max(20)
-      .optional(),
-    revokeAccessories: z
-      .array(accessoryCodeAdminSchema.exclude(['NONE']))
-      .max(20)
-      .optional(),
+    grantAccessories: z.array(ownedAccessoryAdminSchema).max(20).optional(),
+    revokeAccessories: z.array(ownedAccessoryAdminSchema).max(20).optional(),
     reason,
   })
   .strict()
@@ -103,6 +104,14 @@ export const auditQuerySchema = z.object({
 
 export const resyncSchema = z.object({ reason }).strict();
 
+export const syncNikSchema = z.object({ nik: nikSchema, reason }).strict();
+
+export const webhookListQuerySchema = z.object({
+  ...pageQuery,
+  status: z.enum(['all', 'processed', 'duplicate', 'failed', 'received']).default('all'),
+  search: z.string().trim().max(100).optional(),
+});
+
 export { nikSchema };
 
 export type FishListQuery = z.infer<typeof fishListQuerySchema>;
@@ -112,3 +121,4 @@ export type DonorListQuery = z.infer<typeof donorListQuerySchema>;
 export type DonorUpdateInput = z.infer<typeof donorUpdateSchema>;
 export type InventoryUpdateInput = z.infer<typeof inventoryUpdateSchema>;
 export type AuditQuery = z.infer<typeof auditQuerySchema>;
+export type WebhookListQuery = z.infer<typeof webhookListQuerySchema>;

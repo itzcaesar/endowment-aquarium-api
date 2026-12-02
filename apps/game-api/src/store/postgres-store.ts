@@ -6,6 +6,8 @@ import type {
   EndowmentWebhook,
   GameEventsPage,
   Inventory,
+  InventoryPurchaseInput,
+  InventoryUpdateInput,
   PersonalAquarium,
   PersonalFish,
   PublicAquarium,
@@ -548,10 +550,11 @@ export class PostgresStore implements AppStore {
     const windowStart = new Date(now.getTime() - 25 * 60 * 60 * 1000).toISOString();
     const [donorRows, tierRows, donationRows, webhookRows, pointRows, hourlyRows, recentRows] =
       await Promise.all([
-        sqlClient<{ total: number; nik_synced: number; synced_24h: number }[]>`
+        sqlClient<{ total: number; nik_synced: number; synced_24h: number; total_idr: string }[]>`
           select count(*)::int as total,
                  count(nik)::int as nik_synced,
-                 count(*) filter (where last_synced_at >= ${dayAgo}::timestamptz)::int as synced_24h
+                 count(*) filter (where last_synced_at >= ${dayAgo}::timestamptz)::int as synced_24h,
+                 coalesce(sum(total_donation), 0)::text as total_idr
           from donors`,
         sqlClient<{ code: string; count: number }[]>`
           select t.code, count(f.id)::int as count
@@ -612,6 +615,7 @@ export class PostgresStore implements AppStore {
         last24h: webhookRows.reduce((sum, row) => sum + row.last_24h, 0),
       },
       inventoryPoints: Number(pointRows[0]?.points ?? 0),
+      totalDonationIdr: Number(donors?.total_idr ?? 0),
       hourlyEvents: hourlyBuckets(
         now,
         hourlyRows.map((row) => new Date(row.created_at)),
@@ -645,6 +649,116 @@ export class PostgresStore implements AppStore {
     return inventory;
   }
 
+  public async updateInventory(
+    donorId: string,
+    input: InventoryUpdateInput,
+    now: Date,
+  ): Promise<Inventory> {
+    return this.db.transaction(async (tx) => {
+      await tx
+        .insert(schema.playerInventory)
+        .values({ donorId })
+        .onConflictDoNothing({ target: schema.playerInventory.donorId });
+      const rows = await tx
+        .select({
+          points: schema.playerInventory.points,
+          ownedAccessories: schema.playerInventory.ownedAccessories,
+        })
+        .from(schema.playerInventory)
+        .where(eq(schema.playerInventory.donorId, donorId))
+        .for('update')
+        .limit(1);
+      const current = rows[0];
+      if (!current)
+        throw new AppError(500, 'INVENTORY_UNAVAILABLE', 'Inventory tidak dapat dibaca');
+
+      const nextPoints =
+        input.points !== undefined
+          ? input.points
+          : input.pointsDelta !== undefined
+            ? current.points + input.pointsDelta
+            : current.points;
+      if (nextPoints < 0) {
+        throw new AppError(409, 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
+          currentPoints: current.points,
+          requestedDelta: input.pointsDelta,
+        });
+      }
+      if (nextPoints > MAX_POINTS) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Jumlah poin melebihi batas maksimum');
+      }
+
+      const nextOwned =
+        input.ownedAccessories !== undefined
+          ? [...new Set(input.ownedAccessories)]
+          : input.addAccessories !== undefined
+            ? [...new Set([...current.ownedAccessories, ...input.addAccessories])]
+            : current.ownedAccessories;
+
+      await tx
+        .update(schema.playerInventory)
+        .set({
+          points: nextPoints,
+          ownedAccessories: nextOwned,
+          updatedAt: now,
+        })
+        .where(eq(schema.playerInventory.donorId, donorId));
+
+      return { points: nextPoints, ownedAccessories: nextOwned };
+    });
+  }
+
+  public async purchaseAccessory(
+    donorId: string,
+    input: InventoryPurchaseInput,
+    now: Date,
+  ): Promise<Inventory> {
+    return this.db.transaction(async (tx) => {
+      await tx
+        .insert(schema.playerInventory)
+        .values({ donorId })
+        .onConflictDoNothing({ target: schema.playerInventory.donorId });
+      const rows = await tx
+        .select({
+          points: schema.playerInventory.points,
+          ownedAccessories: schema.playerInventory.ownedAccessories,
+        })
+        .from(schema.playerInventory)
+        .where(eq(schema.playerInventory.donorId, donorId))
+        .for('update')
+        .limit(1);
+      const current = rows[0];
+      if (!current)
+        throw new AppError(500, 'INVENTORY_UNAVAILABLE', 'Inventory tidak dapat dibaca');
+
+      if (current.ownedAccessories.includes(input.accessoryCode)) {
+        throw new AppError(409, 'ACCESSORY_ALREADY_OWNED', 'Aksesoris sudah dimiliki', {
+          accessoryCode: input.accessoryCode,
+        });
+      }
+      if (current.points < input.cost) {
+        throw new AppError(409, 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
+          currentPoints: current.points,
+          requiredPoints: input.cost,
+        });
+      }
+
+      const nextPoints = current.points - input.cost;
+      const nextOwned = [...current.ownedAccessories, input.accessoryCode];
+
+      await tx
+        .update(schema.playerInventory)
+        .set({
+          points: nextPoints,
+          ownedAccessories: nextOwned,
+          updatedAt: now,
+        })
+        .where(eq(schema.playerInventory.donorId, donorId));
+
+      return { points: nextPoints, ownedAccessories: nextOwned };
+    });
+  }
+
   public async feedFish(donorId: string, fishId: string, now: Date): Promise<FeedFishResult> {
     return this.db.transaction(async (tx) => {
       const rows = await tx
@@ -668,6 +782,7 @@ export class PostgresStore implements AppStore {
         .innerJoin(schema.aquariums, eq(schema.aquariums.id, schema.fish.aquariumId))
         .innerJoin(schema.fishSpecies, eq(schema.fishSpecies.code, schema.fish.speciesCode))
         .where(and(eq(schema.fish.id, fishId), eq(schema.aquariums.donorId, donorId)))
+        .for('update', { of: schema.fish })
         .limit(1);
       const fishRow = rows[0];
       if (!fishRow) throw new AppError(404, 'FISH_NOT_FOUND', 'Fish tidak ditemukan');
@@ -733,6 +848,7 @@ export class PostgresStore implements AppStore {
         .innerJoin(schema.aquariums, eq(schema.aquariums.id, schema.fish.aquariumId))
         .innerJoin(schema.fishSpecies, eq(schema.fishSpecies.code, schema.fish.speciesCode))
         .where(and(eq(schema.fish.id, fishId), eq(schema.aquariums.donorId, donorId)))
+        .for('update', { of: schema.fish })
         .limit(1);
       const fishRow = rows[0];
       if (!fishRow) throw new AppError(404, 'FISH_NOT_FOUND', 'Fish tidak ditemukan');

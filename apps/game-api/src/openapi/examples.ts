@@ -376,4 +376,30 @@ export const errorExamples = {
       ),
     },
   ],
+  insufficientPoints: [
+    {
+      name: 'insufficientPoints',
+      summary: 'Player does not have enough points',
+      value: errorEnvelope('req_123', 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
+        currentPoints: 50,
+        requiredPoints: 100,
+      }),
+    },
+  ],
+  accessoryAlreadyOwned: [
+    {
+      name: 'accessoryAlreadyOwned',
+      summary: 'Player already owns this accessory',
+      value: errorEnvelope('req_123', 'ACCESSORY_ALREADY_OWNED', 'Aksesoris sudah dimiliki', {
+        accessoryCode: 'CROWN',
+      }),
+    },
+  ],
+  databaseUnavailable: [
+    {
+      name: 'databaseUnavailable',
+      summary: 'Database ping failed',
+      value: errorEnvelope('req_123', 'DATABASE_UNAVAILABLE', 'Database tidak dapat dihubungi'),
+    },
+  ],
 } as const;

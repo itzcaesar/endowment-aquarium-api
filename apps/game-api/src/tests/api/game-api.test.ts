@@ -179,11 +179,17 @@ describe('operations dashboard', () => {
       expect(page.statusCode).toBe(200);
       expect(page.headers['content-type']).toContain('text/html');
       expect(page.headers['content-security-policy']).toContain("script-src 'self'");
-      expect(page.body).toContain('/dashboard/dashboard.js');
-      expect((await app.inject({ method: 'GET', url: '/dashboard/dashboard.js' })).statusCode).toBe(
-        200,
-      );
-      expect((await app.inject({ method: 'GET', url: '/dashboard/admin.js' })).statusCode).toBe(
+      const jsMatch = /\/dashboard\/(assets\/dashboard-[^"]+\.js)/.exec(page.body);
+      const cssMatch = /\/dashboard\/(assets\/[^"]+\.css)/.exec(page.body);
+      expect(jsMatch?.[1]).toBeTruthy();
+      expect(cssMatch?.[1]).toBeTruthy();
+      expect(
+        (await app.inject({ method: 'GET', url: `/dashboard/${jsMatch![1]}` })).statusCode,
+      ).toBe(200);
+      expect(
+        (await app.inject({ method: 'GET', url: `/dashboard/${cssMatch![1]}` })).statusCode,
+      ).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/dashboard/icon.svg' })).statusCode).toBe(
         200,
       );
       const adminWithoutDb = await app.inject({
@@ -308,7 +314,7 @@ describe('Game API HTTP contract', () => {
     const gamePaths = Object.entries(openapi.paths).filter(
       ([path]) => path.startsWith('/api/') || path.startsWith('/webhooks/'),
     );
-    expect(gamePaths).toHaveLength(12);
+    expect(gamePaths).toHaveLength(13);
     expect(Object.keys(openapi.paths).some((path) => path.startsWith('/mock/'))).toBe(false);
 
     for (const [path, pathItem] of gamePaths) {
@@ -444,5 +450,135 @@ describe('Game API HTTP contract', () => {
     expect(
       eventPage.json().data.events.map((event: { eventType: string }) => event.eventType),
     ).toEqual(['fish.created', 'fish.fed', 'fish.customized']);
+  });
+
+  it('allows CORS preflight PATCH, custom accessory codes, and inventory updates/purchases', async () => {
+    const authedApp = await createApp({
+      config,
+      store: new MemoryStore(),
+      donorDirectory: new FakeDonorDirectory(),
+    });
+    try {
+      const preflight = await authedApp.inject({
+        method: 'OPTIONS',
+        url: '/api/v1/me/fish/11111111-1111-4111-8111-111111111111/appearance',
+        headers: {
+          origin: 'http://localhost:5173',
+          'access-control-request-method': 'PATCH',
+        },
+      });
+      expect(preflight.statusCode).toBe(204);
+      expect(preflight.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+      expect(String(preflight.headers['access-control-allow-methods'])).toContain('PATCH');
+
+      const login = await authedApp.inject({
+        method: 'POST',
+        url: '/api/v1/auth/nik',
+        payload: { nik: '3171010101010004' },
+      });
+      const token = login.json().data.accessToken as string;
+      const headers = { authorization: `Bearer ${token}` };
+
+      const purchased = await authedApp.inject({
+        method: 'POST',
+        url: '/api/v1/me/inventory/purchase',
+        headers,
+        payload: { accessoryCode: 'PIRATE_HAT', cost: 250 },
+      });
+      expect(purchased.statusCode).toBe(200);
+      expect(purchased.json().data).toEqual({
+        points: 2_750,
+        ownedAccessories: ['PIRATE_HAT'],
+      });
+
+      const duplicatePurchase = await authedApp.inject({
+        method: 'POST',
+        url: '/api/v1/me/inventory/purchase',
+        headers,
+        payload: { accessoryCode: 'PIRATE_HAT', cost: 250 },
+      });
+      expect(duplicatePurchase.statusCode).toBe(409);
+      expect(duplicatePurchase.json().error.code).toBe('ACCESSORY_ALREADY_OWNED');
+
+      const tooExpensive = await authedApp.inject({
+        method: 'POST',
+        url: '/api/v1/me/inventory/purchase',
+        headers,
+        payload: { accessoryCode: 'GOLD_CROWN', cost: 9_999 },
+      });
+      expect(tooExpensive.statusCode).toBe(409);
+      expect(tooExpensive.json().error.code).toBe('INSUFFICIENT_POINTS');
+
+      const patched = await authedApp.inject({
+        method: 'PATCH',
+        url: '/api/v1/me/inventory',
+        headers,
+        payload: { pointsDelta: -50, addAccessories: ['SUNGLASSES'] },
+      });
+      expect(patched.statusCode).toBe(200);
+      expect(patched.json().data).toEqual({
+        points: 2_700,
+        ownedAccessories: ['PIRATE_HAT', 'SUNGLASSES'],
+      });
+
+      const aquarium = await authedApp.inject({
+        method: 'GET',
+        url: '/api/v1/me/aquarium',
+        headers,
+      });
+      const fishId = aquarium.json().data.fish[0].id as string;
+      const appearance = await authedApp.inject({
+        method: 'PATCH',
+        url: `/api/v1/me/fish/${fishId}/appearance`,
+        headers,
+        payload: { colorCode: '#FF8800', accessoryCode: 'PIRATE_HAT' },
+      });
+      expect(appearance.statusCode).toBe(200);
+      expect(appearance.json().data.fish.appearance).toEqual({
+        colorCode: '#FF8800',
+        accessoryCode: 'PIRATE_HAT',
+      });
+
+      const invalidFishId = await authedApp.inject({
+        method: 'POST',
+        url: '/api/v1/me/fish/not-a-uuid/feed',
+        headers,
+      });
+      expect(invalidFishId.statusCode).toBe(400);
+      expect(invalidFishId.json().error.code).toBe('VALIDATION_ERROR');
+
+      const badReqId = await authedApp.inject({
+        method: 'GET',
+        url: '/api/v1/health',
+        headers: { 'x-request-id': 'bad\nid-with-spaces-and-control' },
+      });
+      expect(badReqId.statusCode).toBe(200);
+      expect(badReqId.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+      expect(badReqId.headers['x-content-type-options']).toBe('nosniff');
+      expect(badReqId.headers['referrer-policy']).toBe('no-referrer');
+
+      const overflowPoints = await authedApp.inject({
+        method: 'PATCH',
+        url: '/api/v1/me/inventory',
+        headers,
+        payload: { points: 2_000_000_000 },
+      });
+      expect(overflowPoints.statusCode).toBe(400);
+
+      const controlAccessory = await authedApp.inject({
+        method: 'PATCH',
+        url: `/api/v1/me/fish/${fishId}/appearance`,
+        headers,
+        payload: { colorCode: 'DEFAULT', accessoryCode: 'BAD\nCODE' },
+      });
+      expect(controlAccessory.statusCode).toBe(400);
+
+      const iconRes = await authedApp.inject({ method: 'GET', url: '/dashboard/icon.svg' });
+      expect(iconRes.statusCode).toBe(200);
+      expect(iconRes.headers['content-type']).toContain('image/svg+xml');
+      expect(iconRes.body).toContain('<svg');
+    } finally {
+      await authedApp.close();
+    }
   });
 });

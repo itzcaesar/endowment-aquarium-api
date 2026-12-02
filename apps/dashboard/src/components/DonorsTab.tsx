@@ -1,0 +1,249 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { buildQuery, type AdminClient } from '../api';
+import { numberFormat, relativeTime, rupiahFormat } from '../i18n';
+import type { AdminDonor, DonorFilters, Paginated } from '../types';
+import { Pagination, TierTag } from './UiPrimitives';
+
+export function DonorsTab({
+  client,
+  filters,
+  refreshSignal,
+  onChangeFilters,
+  onOpenDonor,
+  onSyncNik,
+  onToast,
+}: {
+  client: AdminClient;
+  filters: DonorFilters;
+  refreshSignal: number;
+  onChangeFilters: (next: DonorFilters) => void;
+  onOpenDonor: (donorId: string) => void;
+  onSyncNik: () => void;
+  onToast: (message: string, kind?: 'good' | 'critical') => void;
+}) {
+  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState(filters.search);
+  const [data, setData] = useState<Paginated<AdminDonor> | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setSearchInput(filters.search);
+    setPage(1);
+  }, [filters]);
+
+  useEffect(() => {
+    const handle = setTimeout(() => {
+      if (searchInput.trim() !== filters.search) {
+        onChangeFilters({ ...filters, search: searchInput.trim() });
+      }
+    }, 240);
+    return () => clearTimeout(handle);
+  }, [searchInput, filters, onChangeFilters]);
+
+  useEffect(() => {
+    const onSlash = (e: KeyboardEvent) => {
+      if (
+        e.key === '/' &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onSlash);
+    return () => window.removeEventListener('keydown', onSlash);
+  }, []);
+
+  const fetchDonors = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await client.request<Paginated<AdminDonor>>(
+        'GET',
+        `/donors${buildQuery({
+          page,
+          pageSize: 20,
+          search: filters.search,
+          source: filters.source,
+          sort: filters.sort,
+        })}`,
+      );
+      setData(res);
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'UNAUTHORIZED') {
+        setError(err instanceof Error ? err.message : 'Failed to load donors');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [client, page, filters]);
+
+  useEffect(() => {
+    void fetchDonors();
+  }, [fetchDonors, refreshSignal]);
+
+  return (
+    <div className="card">
+      <header className="card-head">
+        <div>
+          <h3>Donors</h3>
+          <p className="muted">
+            Donors cached from Endowment and webhooks. NIKs are masked; search a full NIK or sync
+            one directly.
+          </p>
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            className="ghost small"
+            disabled={exporting}
+            onClick={async () => {
+              setExporting(true);
+              try {
+                await client.downloadCsv('donors.csv');
+                onToast('Export downloaded (recorded in audit log)');
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            {exporting ? 'Exporting…' : 'Export CSV'}
+          </button>
+          <button type="button" className="small" onClick={onSyncNik}>
+            Sync NIK
+          </button>
+        </div>
+      </header>
+
+      <div className="filters">
+        <input
+          ref={searchRef}
+          type="search"
+          aria-label="Search donors"
+          placeholder="Search name, aquarium slug, full NIK or donor ID (press /)"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+        />
+        <div className="segmented" role="group" aria-label="Source">
+          {(
+            [
+              ['all', 'All'],
+              ['nik', 'NIK'],
+              ['webhook', 'Webhook'],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              className="seg-btn"
+              aria-pressed={filters.source === val}
+              onClick={() => {
+                setPage(1);
+                onChangeFilters({ ...filters, source: val });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <select
+          aria-label="Sort donors"
+          value={filters.sort}
+          onChange={(e) => {
+            setPage(1);
+            onChangeFilters({ ...filters, sort: e.target.value as DonorFilters['sort'] });
+          }}
+        >
+          <option value="newest">Sort: Newest</option>
+          <option value="donation_desc">Sort: Highest donation</option>
+          <option value="points_desc">Sort: Most points</option>
+          <option value="synced_desc">Sort: Recently synced</option>
+        </select>
+      </div>
+
+      <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite">
+        {error ? (
+          <p className="error">{error}</p>
+        ) : !data ? (
+          <p className="empty">Loading donors…</p>
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Donor</th>
+                    <th scope="col">NIK</th>
+                    <th scope="col">Source</th>
+                    <th scope="col">Tier</th>
+                    <th scope="col" className="num">
+                      Total donation
+                    </th>
+                    <th scope="col" className="num">
+                      Active fish
+                    </th>
+                    <th scope="col" className="num">
+                      Points
+                    </th>
+                    <th scope="col">Last synced</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="empty">
+                        No donors match.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.items.map((donor) => (
+                      <tr
+                        key={donor.id}
+                        className="clickable"
+                        tabIndex={0}
+                        onClick={() => onOpenDonor(donor.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') onOpenDonor(donor.id);
+                        }}
+                      >
+                        <td>
+                          <strong>{donor.name ?? 'Anonymous donor'}</strong>
+                          <div className="muted">
+                            {donor.showNamePublicly ? 'Public name' : 'Hidden publicly'}
+                          </div>
+                        </td>
+                        <td className="mono">{donor.nikMasked ?? '—'}</td>
+                        <td>{donor.source === 'nik' ? 'NIK' : 'Webhook'}</td>
+                        <td>
+                          <TierTag code={donor.tierCode} />
+                        </td>
+                        <td className="num">{rupiahFormat.format(donor.totalDonation)}</td>
+                        <td className="num">{numberFormat.format(donor.activeFish)}</td>
+                        <td className="num">{numberFormat.format(donor.points)}</td>
+                        <td>{relativeTime(donor.lastSyncedAt)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              page={data.page}
+              pageSize={data.pageSize}
+              total={data.total}
+              pageCount={data.pageCount}
+              onChange={setPage}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

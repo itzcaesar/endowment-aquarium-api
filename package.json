@@ -15,7 +15,7 @@
     "dev:game": "npm run dev --workspace=@telu/game-api",
     "dev:mock": "npm run dev --workspace=@telu/mock-endowment-api",
     "dev:issue-token": "npm run dev:issue-token --workspace=@telu/game-api --",
-    "build": "npm run build --workspace=@telu/contracts && npm run build --workspace=@telu/game-api && npm run build --workspace=@telu/mock-endowment-api",
+    "build": "npm run build --workspace=@telu/contracts && npm run build --workspace=@telu/dashboard && npm run build --workspace=@telu/game-api && npm run build --workspace=@telu/mock-endowment-api",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint .",

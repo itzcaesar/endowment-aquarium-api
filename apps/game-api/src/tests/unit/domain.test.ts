@@ -142,12 +142,19 @@ describe('hunger and privacy', () => {
 });
 
 describe('contract validation', () => {
-  it('rejects invalid appearance and Big Aquarium limits', () => {
+  it('validates appearance and Big Aquarium limits', () => {
     expect(
       appearanceInputSchema.safeParse({ colorCode: 'PURPLE', accessoryCode: 'NONE' }).success,
     ).toBe(false);
     expect(
       appearanceInputSchema.safeParse({ colorCode: 'DEFAULT', accessoryCode: 'CROWN' }).success,
+    ).toBe(true);
+    expect(
+      appearanceInputSchema.safeParse({ colorCode: 'DEFAULT', accessoryCode: '' }).success,
+    ).toBe(false);
+    expect(
+      appearanceInputSchema.safeParse({ colorCode: 'DEFAULT', accessoryCode: 'A'.repeat(51) })
+        .success,
     ).toBe(false);
     expect(bigAquariumQuerySchema.safeParse({ limit: 51 }).success).toBe(false);
     expect(bigAquariumQuerySchema.safeParse({ limit: 15 }).success).toBe(true);

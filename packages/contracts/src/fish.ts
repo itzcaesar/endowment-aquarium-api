@@ -11,7 +11,12 @@ export const hexColorSchema = z
   .transform((value) => value.toUpperCase());
 
 export const colorCodeSchema = z.union([z.enum(colorCodes), hexColorSchema]);
-export const accessoryCodeSchema = z.enum(accessoryCodes);
+export const accessoryCodeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(50)
+  .regex(/^[\x20-\x7E]+$/, 'Kode aksesoris hanya boleh berisi karakter ASCII standar');
 export const fishMoodSchema = z.enum(fishMoodCodes);
 export const tierCodeSchema = z.enum(tierCodes);
 

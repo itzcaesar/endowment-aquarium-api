@@ -13,12 +13,14 @@ import type {
   FishListQuery,
   FishUpdateInput,
   InventoryUpdateInput,
+  WebhookListQuery,
 } from './admin-schemas.js';
 
 type Db = Sql | TransactionSql;
 
 export interface AdminActor {
   ip: string | null;
+  name?: string | null;
 }
 
 /** postgres-js may return timestamps as strings when prepared statements are disabled. */
@@ -51,6 +53,7 @@ interface FishRow {
   last_fed_at: Date | string | null;
   is_active: boolean;
   donation_id: string | null;
+  source: string;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -74,7 +77,15 @@ function toAdminFish(row: FishRow, now: Date) {
     mood: moodForHunger(hunger),
     lastFedAt: iso(row.last_fed_at),
     isActive: row.is_active,
-    source: row.donation_id ? 'Donation webhook' : 'NIK sync or admin',
+    source:
+      row.source === 'admin'
+        ? 'Admin'
+        : row.source === 'endowment_sync'
+          ? 'NIK sync'
+          : row.donation_id
+            ? 'Donation webhook'
+            : 'NIK sync or admin',
+    sourceCode: row.source,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   };
@@ -132,7 +143,7 @@ export class AdminService {
       select f.id, f.aquarium_id, a.public_slug, d.id as donor_id, d.display_name as donor_name,
              d.nik as donor_nik, f.tier_code, f.species_code, s.name as species_name,
              s.unity_asset_code, f.display_name, f.color_code, f.accessory_code, f.hunger,
-             f.last_fed_at, f.is_active, f.donation_id, f.created_at, f.updated_at
+             f.last_fed_at, f.is_active, f.donation_id, f.source, f.created_at, f.updated_at
       from fish f
       join aquariums a on a.id = f.aquarium_id
       join donors d on d.id = a.donor_id
@@ -142,11 +153,23 @@ export class AdminService {
   public async listFish(query: FishListQuery, now: Date) {
     const sql = this.sql;
     const search = query.search ? `%${query.search.replace(/[%_\\]/g, '\\$&')}%` : null;
+    const nowIso = now.toISOString();
+    const effectiveHunger = sql`greatest(0, f.hunger - floor(greatest(0, extract(epoch from (${nowIso}::timestamptz - coalesce(f.last_fed_at, f.created_at))) / 3600))::int * 5)`;
     const where = sql`
       where true
       ${query.status === 'active' ? sql`and f.is_active` : query.status === 'inactive' ? sql`and not f.is_active` : sql``}
       ${query.tier ? sql`and f.tier_code = ${query.tier}` : sql``}
       ${query.species ? sql`and f.species_code = ${query.species}` : sql``}
+      ${query.source && query.source !== 'all' ? sql`and f.source = ${query.source}` : sql``}
+      ${
+        query.mood === 'hungry'
+          ? sql`and ${effectiveHunger} < 30`
+          : query.mood === 'neutral'
+            ? sql`and ${effectiveHunger} >= 30 and ${effectiveHunger} < 70`
+            : query.mood === 'happy'
+              ? sql`and ${effectiveHunger} >= 70`
+              : sql``
+      }
       ${query.donorId ? sql`and d.id = ${query.donorId}::uuid` : sql``}
       ${
         search
@@ -399,7 +422,16 @@ export class AdminService {
         left join aquariums a on a.donor_id = d.id
         left join player_inventory i on i.donor_id = d.id
         ${where}
-        order by d.created_at desc limit ${query.pageSize} offset ${offset}`,
+        ${
+          query.sort === 'donation_desc'
+            ? sql`order by d.total_donation desc, d.created_at desc`
+            : query.sort === 'points_desc'
+              ? sql`order by coalesce(i.points, 0) desc, d.created_at desc`
+              : query.sort === 'synced_desc'
+                ? sql`order by d.last_synced_at desc nulls last, d.created_at desc`
+                : sql`order by d.created_at desc`
+        }
+        limit ${query.pageSize} offset ${offset}`,
       sql<{ total: number }[]>`
         select count(*)::int as total from donors d left join aquariums a on a.donor_id = d.id ${where}`,
     ]);
@@ -584,6 +616,70 @@ export class AdminService {
     });
   }
 
+  // --------------------------------------------------------------- webhooks
+  public async listWebhooks(query: WebhookListQuery) {
+    const sql = this.sql;
+    const search = query.search ? `%${query.search.replace(/[%_\\]/g, '\\$&')}%` : null;
+    const where = sql`
+      where true
+      ${query.status !== 'all' ? sql`and status = ${query.status}` : sql``}
+      ${
+        search
+          ? sql`and (external_event_id ilike ${search} or event_type ilike ${search}
+                 or coalesce(error_message, '') ilike ${search})`
+          : sql``
+      }`;
+    const offset = (query.page - 1) * query.pageSize;
+    const [rows, counts] = await Promise.all([
+      sql<
+        {
+          id: string;
+          source: string;
+          external_event_id: string;
+          event_type: string;
+          payload: Record<string, unknown> | string;
+          signature_valid: boolean;
+          status: string;
+          processing_attempts: number;
+          error_message: string | null;
+          received_at: Date | string;
+          processed_at: Date | string | null;
+        }[]
+      >`
+        select id, source, external_event_id, event_type, payload, signature_valid,
+               status::text as status, processing_attempts, error_message, received_at, processed_at
+        from webhook_events ${where}
+        order by received_at desc limit ${query.pageSize} offset ${offset}`,
+      sql<{ total: number }[]>`select count(*)::int as total from webhook_events ${where}`,
+    ]);
+    return pageOf(
+      rows.map((row) => {
+        const parsed =
+          typeof row.payload === 'string'
+            ? (JSON.parse(row.payload) as Record<string, unknown>)
+            : row.payload;
+        return {
+          id: row.id,
+          source: row.source,
+          externalEventId: row.external_event_id,
+          eventType: row.event_type,
+          signatureValid: row.signature_valid,
+          status: row.status,
+          processingAttempts: row.processing_attempts,
+          errorMessage: row.error_message,
+          donationId: typeof parsed.donationId === 'string' ? parsed.donationId : null,
+          amount: typeof parsed.amount === 'number' ? parsed.amount : null,
+          currency: typeof parsed.currency === 'string' ? parsed.currency : null,
+          receivedAt: iso(row.received_at),
+          processedAt: iso(row.processed_at),
+        };
+      }),
+      counts[0]?.total ?? 0,
+      query.page,
+      query.pageSize,
+    );
+  }
+
   // ------------------------------------------------------------------ audit
   public async recordAudit(
     actor: AdminActor,
@@ -648,10 +744,13 @@ export class AdminService {
     changes: Record<string, unknown>,
     reason?: string,
   ) {
+    const label = actor.name
+      ? `${actor.name}${actor.ip ? ` · ${actor.ip}` : ''}`.slice(0, 64)
+      : actor.ip;
     await db`
       insert into admin_audit_log (action, target_type, target_id, changes, reason, actor_ip)
       values (${action}, ${targetType}, ${targetId}, ${JSON.stringify(changes)}::jsonb,
-              ${reason && reason.length > 0 ? reason : null}, ${actor.ip})`;
+              ${reason && reason.length > 0 ? reason : null}, ${label})`;
   }
 
   private async gameEvent(

@@ -6,6 +6,8 @@ import type {
   EndowmentWebhook,
   GameEventsPage,
   Inventory,
+  InventoryPurchaseInput,
+  InventoryUpdateInput,
   PersonalAquarium,
   PersonalFish,
   PublicAquarium,
@@ -509,6 +511,7 @@ export class MemoryStore implements AppStore {
         last24h: webhookTimes.filter((time) => time.getTime() >= dayAgo).length,
       },
       inventoryPoints: [...this.inventories.values()].reduce((sum, item) => sum + item.points, 0),
+      totalDonationIdr: donors.reduce((sum, item) => sum + Number(item.totalDonation), 0),
       hourlyEvents: hourlyBuckets(
         now,
         this.events.map((event) => event.createdAt),
@@ -530,6 +533,58 @@ export class MemoryStore implements AppStore {
     const inventory = this.inventories.get(donorId) ?? { points: 0, ownedAccessories: [] };
     this.inventories.set(donorId, inventory);
     return { points: inventory.points, ownedAccessories: [...inventory.ownedAccessories] };
+  }
+
+  public async updateInventory(donorId: string, input: InventoryUpdateInput): Promise<Inventory> {
+    const current = this.inventories.get(donorId) ?? { points: 0, ownedAccessories: [] };
+    const nextPoints =
+      input.points !== undefined
+        ? input.points
+        : input.pointsDelta !== undefined
+          ? current.points + input.pointsDelta
+          : current.points;
+    if (nextPoints < 0) {
+      throw new AppError(409, 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
+        currentPoints: current.points,
+        requestedDelta: input.pointsDelta,
+      });
+    }
+    if (nextPoints > 2_147_483_647) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Jumlah poin melebihi batas maksimum');
+    }
+    const nextOwned =
+      input.ownedAccessories !== undefined
+        ? [...new Set(input.ownedAccessories)]
+        : input.addAccessories !== undefined
+          ? [...new Set([...current.ownedAccessories, ...input.addAccessories])]
+          : [...current.ownedAccessories];
+    const updated = { points: nextPoints, ownedAccessories: nextOwned };
+    this.inventories.set(donorId, updated);
+    return { points: updated.points, ownedAccessories: [...updated.ownedAccessories] };
+  }
+
+  public async purchaseAccessory(
+    donorId: string,
+    input: InventoryPurchaseInput,
+  ): Promise<Inventory> {
+    const current = this.inventories.get(donorId) ?? { points: 0, ownedAccessories: [] };
+    if (current.ownedAccessories.includes(input.accessoryCode)) {
+      throw new AppError(409, 'ACCESSORY_ALREADY_OWNED', 'Aksesoris sudah dimiliki', {
+        accessoryCode: input.accessoryCode,
+      });
+    }
+    if (current.points < input.cost) {
+      throw new AppError(409, 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
+        currentPoints: current.points,
+        requiredPoints: input.cost,
+      });
+    }
+    const updated = {
+      points: current.points - input.cost,
+      ownedAccessories: [...current.ownedAccessories, input.accessoryCode],
+    };
+    this.inventories.set(donorId, updated);
+    return { points: updated.points, ownedAccessories: [...updated.ownedAccessories] };
   }
 
   public async feedFish(donorId: string, fishId: string, now: Date): Promise<FeedFishResult> {

@@ -1,0 +1,197 @@
+export type TierCode = 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+export type HealthStatus = 'good' | 'warning' | 'critical' | 'unknown';
+export type Lang = 'en' | 'id';
+export type Theme = 'light' | 'dark';
+export type TabId = 'overview' | 'fish' | 'donors' | 'webhooks' | 'audit';
+
+export interface Paginated<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  total: number;
+  pageCount: number;
+}
+
+export interface LookupRecord {
+  at: string;
+  outcome: 'ok' | 'not_found' | 'error';
+  code: string | null;
+  latencyMs: number;
+}
+
+export interface DashboardStatsResponse {
+  generatedAt: string;
+  uptimeSeconds: number;
+  service: { name: string; apiVersion: string; node: string };
+  environment?: { isMockEndowment: boolean };
+  database: { status: HealthStatus; queryMs: number };
+  endowment: {
+    status: HealthStatus;
+    host: string;
+    totals: { ok: number; notFound: number; error: number };
+    window: number;
+    p50Ms: number | null;
+    p95Ms: number | null;
+    lastError: { code: string; at: string } | null;
+    recent: LookupRecord[];
+  };
+  stats: {
+    donors: { total: number; nikSynced: number; syncedLast24h: number };
+    fishByTier: Array<{ tierCode: TierCode; count: number }>;
+    donations: { confirmed: number; refunded: number };
+    webhooks: {
+      received: number;
+      processed: number;
+      duplicate: number;
+      failed: number;
+      last24h: number;
+    };
+    inventoryPoints: number;
+    totalDonationIdr: number;
+    hourlyEvents: Array<{ hour: string; count: number }>;
+    recentEvents: Array<{
+      id: number;
+      eventType: string;
+      tierCode: string | null;
+      publicSlug: string;
+      createdAt: string;
+    }>;
+  } | null;
+}
+
+export interface BigAquariumFish {
+  id: string;
+  speciesCode: string;
+  assetCode: string;
+  tierCode: TierCode;
+  donorDisplayName: string;
+  appearance: { colorCode: string; accessoryCode: string };
+}
+
+export interface BigAquariumResponse {
+  mode: 'EXHIBITION';
+  refreshAfterSeconds: number;
+  syncCursor: number;
+  fish: BigAquariumFish[];
+}
+
+export interface AdminCatalog {
+  tiers: Array<{ code: TierCode; name: string; minAmount: number; maxAmount: number | null }>;
+  species: Array<{
+    code: string;
+    name: string;
+    defaultTierCode: TierCode;
+    assetCode: string;
+    active: boolean;
+  }>;
+  colorCodes: string[];
+  accessoryCodes: string[];
+}
+
+export interface AdminFish {
+  id: string;
+  aquariumId: string;
+  publicSlug: string;
+  donor: { id: string; name: string | null; nikMasked: string | null };
+  tierCode: TierCode;
+  species: { code: string; name: string };
+  assetCode: string;
+  displayName: string | null;
+  colorCode: string;
+  accessoryCode: string;
+  hunger: number;
+  mood: 'happy' | 'neutral' | 'hungry';
+  lastFedAt: string | null;
+  isActive: boolean;
+  source: string;
+  sourceCode: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FishHistoryItem {
+  kind: 'game' | 'admin';
+  type: string;
+  details: Record<string, unknown>;
+  reason?: string | null;
+  at: string;
+}
+
+export interface AdminDonor {
+  id: string;
+  name: string | null;
+  nikMasked: string | null;
+  source: 'nik' | 'webhook';
+  showNamePublicly: boolean;
+  totalDonation: number;
+  tierCode: TierCode | null;
+  publicSlug: string | null;
+  activeFish: number;
+  points: number;
+  lastSyncedAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminDonorDetail {
+  id: string;
+  name: string | null;
+  nikMasked: string | null;
+  source: 'nik' | 'webhook';
+  canResync: boolean;
+  showNamePublicly: boolean;
+  totalDonation: number;
+  tierCode: TierCode | null;
+  lastSyncedAt: string | null;
+  createdAt: string;
+  aquarium: { id: string; publicSlug: string } | null;
+  inventory: { points: number; ownedAccessories: string[] };
+  fish: AdminFish[];
+  donations: Array<{ id: string; amount: number; status: string; donatedAt: string }>;
+}
+
+export interface AdminWebhook {
+  id: string;
+  source: string;
+  externalEventId: string;
+  eventType: string;
+  signatureValid: boolean;
+  status: 'processed' | 'duplicate' | 'received' | 'failed';
+  processingAttempts: number;
+  errorMessage: string | null;
+  donationId: string | null;
+  amount: number | null;
+  currency: string | null;
+  receivedAt: string;
+  processedAt: string | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  action: string;
+  targetType: 'fish' | 'donor' | 'inventory' | 'export';
+  targetId: string;
+  changes: Record<string, unknown>;
+  reason: string | null;
+  actorIp: string | null;
+  createdAt: string;
+}
+
+export interface FishFilters {
+  search: string;
+  tier: string;
+  species: string;
+  status: 'active' | 'inactive' | 'all';
+  source: 'all' | 'endowment_sync' | 'donation' | 'admin';
+  mood: 'all' | 'hungry' | 'neutral' | 'happy';
+}
+
+export interface DonorFilters {
+  search: string;
+  source: 'all' | 'nik' | 'webhook';
+  sort: 'newest' | 'donation_desc' | 'points_desc' | 'synced_desc';
+}
+
+export interface WebhookFilters {
+  status: 'all' | 'failed' | 'duplicate' | 'processed' | 'received';
+  search: string;
+}

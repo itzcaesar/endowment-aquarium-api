@@ -4,6 +4,8 @@ import type {
   EndowmentWebhook,
   GameEventsPage,
   Inventory,
+  InventoryPurchaseInput,
+  InventoryUpdateInput,
   PersonalAquarium,
   PersonalFish,
   PublicAquarium,
@@ -37,6 +39,7 @@ export interface StoreStats {
     last24h: number;
   };
   inventoryPoints: number;
+  totalDonationIdr: number;
   /** 24 hourly buckets, oldest first; `hour` is the bucket start (ISO). */
   hourlyEvents: Array<{ hour: string; count: number }>;
   recentEvents: Array<{
@@ -100,5 +103,7 @@ export interface AppStore {
   ): Promise<IssuedAccessToken>;
   syncDonor(input: DonorSyncInput, now: Date): Promise<SyncedDonor>;
   getInventory(donorId: string): Promise<Inventory>;
+  updateInventory(donorId: string, input: InventoryUpdateInput, now: Date): Promise<Inventory>;
+  purchaseAccessory(donorId: string, input: InventoryPurchaseInput, now: Date): Promise<Inventory>;
   getStats(now: Date): Promise<StoreStats>;
 }

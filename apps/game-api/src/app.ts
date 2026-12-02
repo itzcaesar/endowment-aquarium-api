@@ -10,7 +10,9 @@ import {
   errorEnvelopeSchema,
   eventsQuerySchema,
   gameEventsPageSchema,
+  inventoryPurchaseInputSchema,
   inventorySchema,
+  inventoryUpdateInputSchema,
   personalAquariumSchema,
   personalFishSchema,
   publicAquariumSchema,
@@ -71,6 +73,10 @@ const feedDataSchema = z.object({
 });
 const appearanceDataSchema = z.object({ fish: personalFishSchema });
 
+const fishIdParamsSchema = z.object({ fishId: z.uuid() }).strict();
+const publicSlugParamsSchema = z.object({ publicSlug: z.string().trim().min(1).max(120) }).strict();
+const SAFE_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
 function rawBodyText(request: FastifyRequest): string {
   if (!request.rawBody) {
     throw new AppError(400, 'RAW_BODY_UNAVAILABLE', 'Raw webhook body tidak tersedia');
@@ -95,12 +101,17 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         'req.headers["x-admin-token"]',
       ],
     },
-    // Only the local nginx reverse proxy may set X-Forwarded-For (keeps rate limits per real client).
-    trustProxy: ['127.0.0.1', '::1'],
+    // Trust loopback and RFC-1918/ULA private Docker/reverse-proxy subnets so rate-limit & audit log see real client IPs.
+    trustProxy: ['127.0.0.1', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'],
+    connectionTimeout: 10_000,
+    keepAliveTimeout: 30_000,
+    requestTimeout: 30_000,
     bodyLimit: 1_048_576,
     genReqId: (request) => {
       const supplied = request.headers['x-request-id'];
-      return typeof supplied === 'string' && supplied.length > 0 ? supplied : randomUUID();
+      return typeof supplied === 'string' && SAFE_REQUEST_ID.test(supplied)
+        ? supplied
+        : randomUUID();
     },
   });
   app.addContentTypeParser(
@@ -138,6 +149,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         callback(null, false);
       }
     },
+    methods: ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   });
   await app.register(rateLimit, {
     max: 100,
@@ -188,6 +200,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
   app.addHook('onSend', async (request, reply) => {
     reply.header('x-request-id', request.id);
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'no-referrer');
+    reply.header('x-permitted-cross-domain-policies', 'none');
   });
 
   app.setNotFoundHandler((request, reply) => {
@@ -260,10 +275,21 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             'The GAME API is available.',
           ),
           500: documentedResponse(errorEnvelopeSchema, errorExamples.internal),
+          503: documentedResponse(errorEnvelopeSchema, errorExamples.databaseUnavailable),
         },
       },
     },
-    async (request) => successEnvelope(request.id, { status: 'ok' }),
+    async (request) => {
+      if (connection) {
+        try {
+          await connection.sql`select 1`;
+        } catch (error) {
+          request.log.error({ err: error }, 'Health check database ping failed');
+          throw new AppError(503, 'DATABASE_UNAVAILABLE', 'Database tidak dapat dihubungi');
+        }
+      }
+      return successEnvelope(request.id, { status: 'ok' });
+    },
   );
 
   app.get(
@@ -292,6 +318,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.post(
     '/api/v1/auth/exchange',
     {
+      config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
       schema: {
         tags: ['auth'],
         body: jsonSchema(z.object({ token: z.string().min(1) }).strict()),
@@ -389,6 +416,67 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       ),
   );
 
+  app.patch(
+    '/api/v1/me/inventory',
+    {
+      schema: {
+        tags: ['inventory'],
+        security: [{ bearerAuth: [] }],
+        body: jsonSchema(inventoryUpdateInputSchema),
+        response: {
+          200: documentedResponse(
+            successEnvelopeSchema(inventorySchema),
+            responseExamples.inventory,
+            'Updated points and owned accessories for the authenticated donor.',
+          ),
+          400: documentedResponse(errorEnvelopeSchema, errorExamples.validation),
+          401: documentedResponse(errorEnvelopeSchema, [
+            ...errorExamples.authenticationRequired,
+            ...errorExamples.invalidToken,
+          ]),
+          409: documentedResponse(errorEnvelopeSchema, errorExamples.insufficientPoints),
+        },
+      },
+    },
+    async (request) => {
+      const donorId = await authenticatedDonor(request, store);
+      const input = parseInput(inventoryUpdateInputSchema, request.body);
+      return successEnvelope(request.id, await store.updateInventory(donorId, input, new Date()));
+    },
+  );
+
+  app.post(
+    '/api/v1/me/inventory/purchase',
+    {
+      schema: {
+        tags: ['inventory'],
+        security: [{ bearerAuth: [] }],
+        body: jsonSchema(inventoryPurchaseInputSchema),
+        response: {
+          200: documentedResponse(
+            successEnvelopeSchema(inventorySchema),
+            responseExamples.inventory,
+            'Updated inventory after purchasing an accessory with points.',
+          ),
+          400: documentedResponse(errorEnvelopeSchema, errorExamples.validation),
+          401: documentedResponse(errorEnvelopeSchema, [
+            ...errorExamples.authenticationRequired,
+            ...errorExamples.invalidToken,
+          ]),
+          409: documentedResponse(errorEnvelopeSchema, [
+            ...errorExamples.insufficientPoints,
+            ...errorExamples.accessoryAlreadyOwned,
+          ]),
+        },
+      },
+    },
+    async (request) => {
+      const donorId = await authenticatedDonor(request, store);
+      const input = parseInput(inventoryPurchaseInputSchema, request.body);
+      return successEnvelope(request.id, await store.purchaseAccessory(donorId, input, new Date()));
+    },
+  );
+
   app.get(
     '/api/v1/me/aquarium',
     {
@@ -430,12 +518,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       },
     },
     async (request) => {
-      const params = request.params as { publicSlug?: string };
-      if (!params.publicSlug) throw new AppError(400, 'VALIDATION_ERROR', 'publicSlug diperlukan');
-      return successEnvelope(
-        request.id,
-        await store.getPublicAquarium(params.publicSlug, new Date()),
-      );
+      const { publicSlug } = parseInput(publicSlugParamsSchema, request.params);
+      return successEnvelope(request.id, await store.getPublicAquarium(publicSlug, new Date()));
     },
   );
 
@@ -481,11 +565,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       },
     },
     async (request) => {
-      const params = request.params as { fishId?: string };
-      if (!params.fishId) throw new AppError(400, 'VALIDATION_ERROR', 'fishId diperlukan');
+      const { fishId } = parseInput(fishIdParamsSchema, request.params);
       const result = await store.feedFish(
         await authenticatedDonor(request, store),
-        params.fishId,
+        fishId,
         new Date(),
       );
       return successEnvelope(request.id, result);
@@ -515,12 +598,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       },
     },
     async (request) => {
-      const params = request.params as { fishId?: string };
-      if (!params.fishId) throw new AppError(400, 'VALIDATION_ERROR', 'fishId diperlukan');
+      const { fishId } = parseInput(fishIdParamsSchema, request.params);
       const appearance = parseInput(appearanceInputSchema, request.body);
       const result = await store.updateAppearance(
         await authenticatedDonor(request, store),
-        params.fishId,
+        fishId,
         appearance,
         new Date(),
       );
@@ -545,12 +627,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       },
     },
     async (request) => {
-      const params = request.params as { publicSlug?: string };
-      if (!params.publicSlug) throw new AppError(400, 'VALIDATION_ERROR', 'publicSlug diperlukan');
+      const { publicSlug } = parseInput(publicSlugParamsSchema, request.params);
       const query = parseInput(eventsQuerySchema, request.query);
       return successEnvelope(
         request.id,
-        await store.getEvents(params.publicSlug, query.after, query.limit),
+        await store.getEvents(publicSlug, query.after, query.limit),
       );
     },
   );

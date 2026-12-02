@@ -17,6 +17,8 @@ import {
   fishUpdateSchema,
   inventoryUpdateSchema,
   resyncSchema,
+  syncNikSchema,
+  webhookListQuerySchema,
 } from './admin-schemas.js';
 import { AdminService } from './admin-service.js';
 import { toCsv } from './csv.js';
@@ -58,7 +60,17 @@ export async function registerAdminRoutes(
     }
     return service;
   };
-  const actor = (request: FastifyRequest) => ({ ip: request.ip ?? null });
+  const actor = (request: FastifyRequest) => {
+    const rawName = request.headers['x-admin-actor'];
+    const name =
+      typeof rawName === 'string'
+        ? rawName
+            .trim()
+            .replace(/[^\p{L}\p{N} ._-]/gu, '')
+            .slice(0, 32) || null
+        : null;
+    return { ip: request.ip ?? null, name };
+  };
   const id = (request: FastifyRequest) => parseInput(idParams, request.params).id;
 
   app.addHook('onSend', async (request, reply) => {
@@ -114,7 +126,7 @@ export async function registerAdminRoutes(
     if (kind === 'donors.csv') {
       const page = {
         items: await collectAll((p) =>
-          admin.listDonors({ page: p, pageSize: 1_000, source: 'all' }),
+          admin.listDonors({ page: p, pageSize: 1_000, source: 'all', sort: 'newest' }),
         ),
       };
       count = page.items.length;
@@ -152,7 +164,10 @@ export async function registerAdminRoutes(
       const now = new Date();
       const page = {
         items: await collectAll((p) =>
-          admin.listFish({ page: p, pageSize: 1_000, status: 'all' }, now),
+          admin.listFish(
+            { page: p, pageSize: 1_000, status: 'all', source: 'all', mood: 'all' },
+            now,
+          ),
         ),
       };
       count = page.items.length;
@@ -232,6 +247,22 @@ export async function registerAdminRoutes(
     );
   });
 
+  app.post('/api/v1/admin/donors/sync-nik', writeLimit, async (request) => {
+    const admin = guard(request);
+    const { nik, reason } = parseInput(syncNikSchema, request.body);
+    const endowment = await options.donorDirectory.findByNik(nik);
+    const synced = await options.store.syncDonor(endowment, new Date());
+    await admin.recordAudit(
+      actor(request),
+      'donor.sync_nik',
+      'donor',
+      synced.donorId,
+      { totalDonation: synced.totalDonation, tierCode: synced.tierCode },
+      reason,
+    );
+    return successEnvelope(request.id, await admin.getDonor(synced.donorId, new Date()));
+  });
+
   app.post('/api/v1/admin/donors/:id/resync', writeLimit, async (request) => {
     const admin = guard(request);
     const { reason } = parseInput(resyncSchema, request.body ?? {});
@@ -248,6 +279,14 @@ export async function registerAdminRoutes(
       reason,
     );
     return successEnvelope(request.id, await admin.getDonor(donorId, new Date()));
+  });
+
+  app.get('/api/v1/admin/webhooks', hidden, async (request) => {
+    const admin = guard(request);
+    return successEnvelope(
+      request.id,
+      await admin.listWebhooks(parseInput(webhookListQuerySchema, request.query)),
+    );
   });
 
   app.get('/api/v1/admin/audit', hidden, async (request) => {
