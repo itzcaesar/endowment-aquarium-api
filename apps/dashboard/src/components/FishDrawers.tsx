@@ -137,7 +137,9 @@ export function FishEditorDrawer({
         </div>
 
         <p className="muted">
-          Owner: {fish.donor.name ?? 'Anonymous donor'} ·{' '}
+          Owner: {fish.donor.name ?? 'Anonymous donor'}
+          {fish.donor.nik ? ` · NIK ${fish.donor.nik}` : ''}
+          {fish.donor.email ? ` · ${fish.donor.email}` : ''} ·{' '}
           <button type="button" className="link" onClick={() => onOpenDonor(fish.donor.id)}>
             Open donor
           </button>{' '}
@@ -316,7 +318,7 @@ export function FishCreatorDrawer({
   presetDonor: {
     id: string;
     name: string | null;
-    nikMasked: string | null;
+    nik: string | null;
     publicSlug?: string | null;
   } | null;
   onCreated: (fishId: string) => void;
@@ -419,7 +421,7 @@ export function FishCreatorDrawer({
                     }}
                   >
                     <strong>{item.name ?? 'Anonymous donor'}</strong>
-                    <span className="muted mono"> {item.nikMasked ?? item.publicSlug ?? ''}</span>
+                    <span className="muted mono"> {item.nik ?? item.publicSlug ?? ''}</span>
                   </button>
                 </li>
               ))}
@@ -433,7 +435,7 @@ export function FishCreatorDrawer({
           <span className="pill-tag is-good">
             <span className="dot" aria-hidden="true" />
             {donor.name ?? 'Anonymous donor'} ·{' '}
-            {donor.nikMasked ?? donor.publicSlug ?? donor.id.slice(0, 8)}
+            {donor.nik ?? donor.publicSlug ?? donor.id.slice(0, 8)}
           </span>
         ) : (
           <span className="muted">No donor selected yet.</span>

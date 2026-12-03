@@ -29,12 +29,6 @@ function iso(value: Date | string | null): string | null {
   return new Date(value).toISOString();
 }
 
-/** Shows only the region prefix and last four digits of a NIK. */
-export function maskNik(nik: string | null): string | null {
-  if (!nik) return null;
-  return `${nik.slice(0, 4)}${'•'.repeat(Math.max(nik.length - 8, 0))}${nik.slice(-4)}`;
-}
-
 interface FishRow {
   id: string;
   aquarium_id: string;
@@ -42,6 +36,8 @@ interface FishRow {
   donor_id: string;
   donor_name: string | null;
   donor_nik: string | null;
+  donor_email: string | null;
+  donor_external_id: string | null;
   tier_code: string;
   species_code: string;
   species_name: string;
@@ -52,6 +48,7 @@ interface FishRow {
   hunger: number;
   last_fed_at: Date | string | null;
   is_active: boolean;
+  deactivated_reason: string | null;
   donation_id: string | null;
   source: string;
   created_at: Date | string;
@@ -66,7 +63,14 @@ function toAdminFish(row: FishRow, now: Date) {
     id: row.id,
     aquariumId: row.aquarium_id,
     publicSlug: row.public_slug,
-    donor: { id: row.donor_id, name: row.donor_name, nikMasked: maskNik(row.donor_nik) },
+    donationId: row.donation_id,
+    donor: {
+      id: row.donor_id,
+      name: row.donor_name,
+      nik: row.donor_nik,
+      email: row.donor_email,
+      externalId: row.donor_external_id,
+    },
     tierCode: row.tier_code,
     species: { code: row.species_code, name: row.species_name },
     assetCode: row.unity_asset_code,
@@ -77,6 +81,7 @@ function toAdminFish(row: FishRow, now: Date) {
     mood: moodForHunger(hunger),
     lastFedAt: iso(row.last_fed_at),
     isActive: row.is_active,
+    deactivatedReason: row.deactivated_reason,
     source:
       row.source === 'admin'
         ? 'Admin'
@@ -141,9 +146,11 @@ export class AdminService {
   private fishSelect(db: Db) {
     return db`
       select f.id, f.aquarium_id, a.public_slug, d.id as donor_id, d.display_name as donor_name,
-             d.nik as donor_nik, f.tier_code, f.species_code, s.name as species_name,
+             d.nik as donor_nik, d.email as donor_email, d.external_id as donor_external_id,
+             f.tier_code, f.species_code, s.name as species_name,
              s.unity_asset_code, f.display_name, f.color_code, f.accessory_code, f.hunger,
-             f.last_fed_at, f.is_active, f.donation_id, f.source, f.created_at, f.updated_at
+             f.last_fed_at, f.is_active, f.deactivated_reason, f.donation_id, f.source,
+             f.created_at, f.updated_at
       from fish f
       join aquariums a on a.id = f.aquarium_id
       join donors d on d.id = a.donor_id
@@ -174,7 +181,8 @@ export class AdminService {
       ${
         search
           ? sql`and (d.display_name ilike ${search} or f.display_name ilike ${search}
-                 or a.public_slug ilike ${search} or d.nik = ${query.search ?? ''}
+                 or a.public_slug ilike ${search} or d.nik ilike ${search}
+                 or d.email ilike ${search} or d.external_id ilike ${search}
                  or f.id::text = ${query.search ?? ''})`
           : sql``
       }`;
@@ -394,7 +402,8 @@ export class AdminService {
       ${
         search
           ? sql`and (d.display_name ilike ${search} or a.public_slug ilike ${search}
-                 or d.nik = ${query.search ?? ''} or d.id::text = ${query.search ?? ''})`
+                 or d.nik ilike ${search} or d.email ilike ${search}
+                 or d.external_id ilike ${search} or d.id::text = ${query.search ?? ''})`
           : sql``
       }`;
     const offset = (query.page - 1) * query.pageSize;
@@ -402,22 +411,30 @@ export class AdminService {
       sql<
         {
           id: string;
+          external_id: string | null;
           display_name: string | null;
           nik: string | null;
+          email: string | null;
           show_name_publicly: boolean;
           total_donation: string;
           tier: string | null;
           last_synced_at: Date | string | null;
           created_at: Date | string;
+          updated_at: Date | string;
+          aquarium_id: string | null;
           public_slug: string | null;
+          aquarium_name: string | null;
           active_fish: number;
           points: number | null;
+          donation_points_granted: number | null;
+          owned_accessories: string[] | string | null;
         }[]
       >`
-        select d.id, d.display_name, d.nik, d.show_name_publicly, d.total_donation::text, d.tier,
-               d.last_synced_at, d.created_at, a.public_slug,
+        select d.id, d.external_id, d.display_name, d.nik, d.email, d.show_name_publicly,
+               d.total_donation::text, d.tier, d.last_synced_at, d.created_at, d.updated_at,
+               a.id as aquarium_id, a.public_slug, a.name as aquarium_name,
                (select count(*)::int from fish f where f.aquarium_id = a.id and f.is_active) as active_fish,
-               i.points
+               i.points, i.donation_points_granted, i.owned_accessories
         from donors d
         left join aquariums a on a.donor_id = d.id
         left join player_inventory i on i.donor_id = d.id
@@ -436,20 +453,33 @@ export class AdminService {
         select count(*)::int as total from donors d left join aquariums a on a.donor_id = d.id ${where}`,
     ]);
     return pageOf(
-      rows.map((row) => ({
-        id: row.id,
-        name: row.display_name,
-        nikMasked: maskNik(row.nik),
-        source: row.nik ? 'nik' : 'webhook',
-        showNamePublicly: row.show_name_publicly,
-        totalDonation: Number(row.total_donation),
-        tierCode: row.tier,
-        publicSlug: row.public_slug,
-        activeFish: row.active_fish,
-        points: row.points ?? 0,
-        lastSyncedAt: iso(row.last_synced_at),
-        createdAt: iso(row.created_at),
-      })),
+      rows.map((row) => {
+        const owned =
+          typeof row.owned_accessories === 'string'
+            ? (JSON.parse(row.owned_accessories) as string[])
+            : (row.owned_accessories ?? []);
+        return {
+          id: row.id,
+          externalId: row.external_id,
+          name: row.display_name,
+          nik: row.nik,
+          email: row.email,
+          source: row.nik ? 'nik' : 'webhook',
+          showNamePublicly: row.show_name_publicly,
+          totalDonation: Number(row.total_donation),
+          tierCode: row.tier,
+          aquariumId: row.aquarium_id,
+          publicSlug: row.public_slug,
+          aquariumName: row.aquarium_name,
+          activeFish: row.active_fish,
+          points: row.points ?? 0,
+          donationPointsGranted: row.donation_points_granted ?? 0,
+          ownedAccessories: owned,
+          lastSyncedAt: iso(row.last_synced_at),
+          createdAt: iso(row.created_at),
+          updatedAt: iso(row.updated_at),
+        };
+      }),
       counts[0]?.total ?? 0,
       query.page,
       query.pageSize,
@@ -460,22 +490,28 @@ export class AdminService {
     const rows = await db<
       {
         id: string;
+        external_id: string | null;
         display_name: string | null;
         nik: string | null;
+        email: string | null;
         show_name_publicly: boolean;
         total_donation: string;
         tier: string | null;
         last_synced_at: Date | string | null;
         created_at: Date | string;
+        updated_at: Date | string;
         aquarium_id: string | null;
         public_slug: string | null;
+        aquarium_name: string | null;
         points: number | null;
+        donation_points_granted: number | null;
         owned_accessories: string[] | string | null;
       }[]
     >`
-      select d.id, d.display_name, d.nik, d.show_name_publicly, d.total_donation::text, d.tier,
-             d.last_synced_at, d.created_at, a.id as aquarium_id, a.public_slug,
-             i.points, i.owned_accessories
+      select d.id, d.external_id, d.display_name, d.nik, d.email, d.show_name_publicly,
+             d.total_donation::text, d.tier, d.last_synced_at, d.created_at, d.updated_at,
+             a.id as aquarium_id, a.public_slug, a.name as aquarium_name,
+             i.points, i.donation_points_granted, i.owned_accessories
       from donors d
       left join aquariums a on a.donor_id = d.id
       left join player_inventory i on i.donor_id = d.id
@@ -491,14 +527,17 @@ export class AdminService {
       db<
         {
           id: string;
+          external_donation_id: string;
+          source: string;
           amount: string;
           currency: string;
           status: string;
           donated_at: Date | string;
         }[]
       >`
-        select id, amount::text, currency, status::text, donated_at from donations
-        where donor_id = ${id}::uuid order by donated_at desc limit 20`,
+        select id, external_donation_id, source, amount::text, currency, status::text, donated_at
+        from donations
+        where donor_id = ${id}::uuid order by donated_at desc`,
     ]);
     const owned =
       typeof donor.owned_accessories === 'string'
@@ -507,8 +546,10 @@ export class AdminService {
 
     return {
       id: donor.id,
+      externalId: donor.external_id,
       name: donor.display_name,
-      nikMasked: maskNik(donor.nik),
+      nik: donor.nik,
+      email: donor.email,
       source: donor.nik ? 'nik' : 'webhook',
       canResync: donor.nik !== null,
       showNamePublicly: donor.show_name_publicly,
@@ -516,11 +557,20 @@ export class AdminService {
       tierCode: donor.tier,
       lastSyncedAt: iso(donor.last_synced_at),
       createdAt: iso(donor.created_at),
-      aquarium: donor.aquarium_id ? { id: donor.aquarium_id, publicSlug: donor.public_slug } : null,
-      inventory: { points: donor.points ?? 0, ownedAccessories: owned },
+      updatedAt: iso(donor.updated_at),
+      aquarium: donor.aquarium_id
+        ? { id: donor.aquarium_id, publicSlug: donor.public_slug, name: donor.aquarium_name }
+        : null,
+      inventory: {
+        points: donor.points ?? 0,
+        donationPointsGranted: donor.donation_points_granted ?? 0,
+        ownedAccessories: owned,
+      },
       fish: fishRows.map((row) => toAdminFish(row, now)),
       donations: donations.map((row) => ({
         id: row.id,
+        externalDonationId: row.external_donation_id,
+        source: row.source,
         amount: Number(row.amount),
         currency: row.currency,
         status: row.status,
@@ -670,6 +720,7 @@ export class AdminService {
           donationId: typeof parsed.donationId === 'string' ? parsed.donationId : null,
           amount: typeof parsed.amount === 'number' ? parsed.amount : null,
           currency: typeof parsed.currency === 'string' ? parsed.currency : null,
+          payload: parsed,
           receivedAt: iso(row.received_at),
           processedAt: iso(row.processed_at),
         };
@@ -678,6 +729,35 @@ export class AdminService {
       query.page,
       query.pageSize,
     );
+  }
+
+  public async listAllDonations() {
+    return this.sql<
+      {
+        id: string;
+        donor_id: string;
+        donor_external_id: string | null;
+        donor_nik: string | null;
+        donor_name: string | null;
+        donor_email: string | null;
+        webhook_event_id: string | null;
+        source: string;
+        external_donation_id: string;
+        amount: string;
+        currency: string;
+        status: string;
+        donated_at: Date | string;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }[]
+    >`
+      select dn.id, dn.donor_id, d.external_id as donor_external_id, d.nik as donor_nik,
+             d.display_name as donor_name, d.email as donor_email, dn.webhook_event_id,
+             dn.source, dn.external_donation_id, dn.amount::text, dn.currency,
+             dn.status::text as status, dn.donated_at, dn.created_at, dn.updated_at
+      from donations dn
+      join donors d on d.id = dn.donor_id
+      order by dn.donated_at desc`;
   }
 
   // ------------------------------------------------------------------ audit

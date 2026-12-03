@@ -113,11 +113,11 @@ export async function registerAdminRoutes(
     return successEnvelope(request.id, { items: await admin.fishHistory(id(request)) });
   });
 
-  // Exports contain personal data, so each one is recorded in the audit log.
+  // Exports the full dataset including sensitive donor fields; recorded in the audit log.
   app.get('/api/v1/admin/export/:kind', writeLimit, async (request, reply) => {
     const admin = guard(request);
     const { kind } = parseInput(
-      z.object({ kind: z.enum(['donors.csv', 'fish.csv']) }),
+      z.object({ kind: z.enum(['donors.csv', 'fish.csv', 'donations.csv', 'webhooks.csv']) }),
       request.params,
     );
     const stamp = new Date().toISOString().slice(0, 10);
@@ -133,34 +133,48 @@ export async function registerAdminRoutes(
       csv = toCsv(
         [
           'id',
+          'external_id',
+          'nik',
           'name',
-          'nik_masked',
+          'email',
           'source',
           'show_name_publicly',
           'total_donation_idr',
           'tier',
+          'aquarium_id',
           'public_slug',
+          'aquarium_name',
           'active_fish',
           'points',
+          'donation_points_granted',
+          'owned_accessories',
           'last_synced_at',
           'created_at',
+          'updated_at',
         ],
         page.items.map((d) => [
           d.id,
+          d.externalId,
+          d.nik,
           d.name,
-          d.nikMasked,
+          d.email,
           d.source,
           d.showNamePublicly,
           d.totalDonation,
           d.tierCode,
+          d.aquariumId,
           d.publicSlug,
+          d.aquariumName,
           d.activeFish,
           d.points,
+          d.donationPointsGranted,
+          d.ownedAccessories.join('|'),
           d.lastSyncedAt,
           d.createdAt,
+          d.updatedAt,
         ]),
       );
-    } else {
+    } else if (kind === 'fish.csv') {
       const now = new Date();
       const page = {
         items: await collectAll((p) =>
@@ -174,33 +188,127 @@ export async function registerAdminRoutes(
       csv = toCsv(
         [
           'id',
+          'aquarium_id',
+          'public_slug',
+          'donation_id',
+          'source',
           'display_name',
           'species',
+          'species_name',
+          'asset_code',
           'tier',
           'color',
           'accessory',
           'hunger',
           'mood',
           'active',
+          'deactivated_reason',
+          'last_fed_at',
           'donor_id',
+          'donor_external_id',
+          'donor_nik',
           'donor_name',
-          'public_slug',
+          'donor_email',
           'created_at',
+          'updated_at',
         ],
         page.items.map((f) => [
           f.id,
+          f.aquariumId,
+          f.publicSlug,
+          f.donationId,
+          f.sourceCode,
           f.displayName,
           f.species.code,
+          f.species.name,
+          f.assetCode,
           f.tierCode,
           f.colorCode,
           f.accessoryCode,
           f.hunger,
           f.mood,
           f.isActive,
+          f.deactivatedReason,
+          f.lastFedAt,
           f.donor.id,
+          f.donor.externalId,
+          f.donor.nik,
           f.donor.name,
-          f.publicSlug,
+          f.donor.email,
           f.createdAt,
+          f.updatedAt,
+        ]),
+      );
+    } else if (kind === 'donations.csv') {
+      const rows = await admin.listAllDonations();
+      count = rows.length;
+      csv = toCsv(
+        [
+          'id',
+          'donor_id',
+          'donor_external_id',
+          'donor_nik',
+          'donor_name',
+          'donor_email',
+          'webhook_event_id',
+          'source',
+          'external_donation_id',
+          'amount_idr',
+          'currency',
+          'status',
+          'donated_at',
+          'created_at',
+          'updated_at',
+        ],
+        rows.map((r) => [
+          r.id,
+          r.donor_id,
+          r.donor_external_id,
+          r.donor_nik,
+          r.donor_name,
+          r.donor_email,
+          r.webhook_event_id,
+          r.source,
+          r.external_donation_id,
+          Number(r.amount),
+          r.currency,
+          r.status,
+          new Date(r.donated_at).toISOString(),
+          new Date(r.created_at).toISOString(),
+          new Date(r.updated_at).toISOString(),
+        ]),
+      );
+    } else {
+      const items = await collectAll((p) =>
+        admin.listWebhooks({ page: p, pageSize: 1_000, status: 'all' }),
+      );
+      count = items.length;
+      csv = toCsv(
+        [
+          'id',
+          'source',
+          'external_event_id',
+          'event_type',
+          'signature_valid',
+          'status',
+          'processing_attempts',
+          'error_message',
+          'payload_json',
+          'received_at',
+          'processed_at',
+        ],
+        items.map((w) => [
+          w.id,
+          w.source,
+          w.externalEventId,
+          w.eventType,
+          w.signatureValid,
+          w.status,
+          w.processingAttempts,
+          w.errorMessage,
+          JSON.stringify(w.payload),
+          w.receivedAt,
+          w.processedAt,
         ]),
       );
     }

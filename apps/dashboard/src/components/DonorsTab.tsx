@@ -93,8 +93,7 @@ export function DonorsTab({
         <div>
           <h3>Donors</h3>
           <p className="muted">
-            Donors cached from Endowment and webhooks. NIKs are masked; search a full NIK or sync
-            one directly.
+            Full donor profiles including NIK, email, external ID, and wallet balances.
           </p>
         </div>
         <div className="actions">
@@ -105,8 +104,8 @@ export function DonorsTab({
             onClick={async () => {
               setExporting(true);
               try {
-                await client.downloadCsv('donors.csv');
-                onToast('Export downloaded (recorded in audit log)');
+                await client.downloadCsv('donations.csv');
+                onToast('Donations CSV downloaded (recorded in audit log)');
               } catch (err) {
                 onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
               } finally {
@@ -114,7 +113,25 @@ export function DonorsTab({
               }
             }}
           >
-            {exporting ? 'Exporting…' : 'Export CSV'}
+            Export Donations CSV
+          </button>
+          <button
+            type="button"
+            className="ghost small"
+            disabled={exporting}
+            onClick={async () => {
+              setExporting(true);
+              try {
+                await client.downloadCsv('donors.csv');
+                onToast('Donors CSV downloaded (recorded in audit log)');
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            {exporting ? 'Exporting…' : 'Export Donors CSV'}
           </button>
           <button type="button" className="small" onClick={onSyncNik}>
             Sync NIK
@@ -127,7 +144,7 @@ export function DonorsTab({
           ref={searchRef}
           type="search"
           aria-label="Search donors"
-          placeholder="Search name, aquarium slug, full NIK or donor ID (press /)"
+          placeholder="Search name, NIK, email, external ID, or slug (press /)"
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
         />
@@ -181,6 +198,7 @@ export function DonorsTab({
                   <tr>
                     <th scope="col">Donor</th>
                     <th scope="col">NIK</th>
+                    <th scope="col">Email</th>
                     <th scope="col">Source</th>
                     <th scope="col">Tier</th>
                     <th scope="col" className="num">
@@ -198,7 +216,7 @@ export function DonorsTab({
                 <tbody>
                   {data.items.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="empty">
+                      <td colSpan={9} className="empty">
                         No donors match.
                       </td>
                     </tr>
@@ -217,9 +235,11 @@ export function DonorsTab({
                           <strong>{donor.name ?? 'Anonymous donor'}</strong>
                           <div className="muted">
                             {donor.showNamePublicly ? 'Public name' : 'Hidden publicly'}
+                            {donor.externalId ? ` · ${donor.externalId}` : ''}
                           </div>
                         </td>
-                        <td className="mono">{donor.nikMasked ?? '—'}</td>
+                        <td className="mono">{donor.nik ?? '—'}</td>
+                        <td className="mono">{donor.email ?? '—'}</td>
                         <td>{donor.source === 'nik' ? 'NIK' : 'Webhook'}</td>
                         <td>
                           <TierTag code={donor.tierCode} />

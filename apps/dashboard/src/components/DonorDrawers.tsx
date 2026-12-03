@@ -112,7 +112,7 @@ export function DonorDetailDrawer({
   onAddFish: (donor: {
     id: string;
     name: string | null;
-    nikMasked: string | null;
+    nik: string | null;
     publicSlug: string | null;
   }) => void;
   onToast: (message: string, kind?: 'good' | 'critical') => void;
@@ -248,7 +248,9 @@ export function DonorDetailDrawer({
       <section className="section">
         <div className="summary">
           <TierTag code={donor.tierCode} />
-          <span className="mono">{donor.nikMasked ?? 'No NIK (webhook donor)'}</span>
+          <span className="mono">{donor.nik ?? 'No NIK (webhook donor)'}</span>
+          {donor.email && <span className="mono muted">{donor.email}</span>}
+          {donor.externalId && <span className="mono muted">{donor.externalId}</span>}
           {donor.aquarium && <span className="muted mono">{donor.aquarium.publicSlug}</span>}
         </div>
 
@@ -432,7 +434,7 @@ export function DonorDetailDrawer({
               onAddFish({
                 id: donor.id,
                 name: donor.name,
-                nikMasked: donor.nikMasked,
+                nik: donor.nik,
                 publicSlug: donor.aquarium?.publicSlug ?? null,
               })
             }

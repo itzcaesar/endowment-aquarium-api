@@ -10,17 +10,20 @@ export function WebhooksTab({
   filters,
   refreshSignal,
   onChangeFilters,
+  onToast,
 }: {
   client: AdminClient;
   filters: WebhookFilters;
   refreshSignal: number;
   onChangeFilters: (next: WebhookFilters) => void;
+  onToast: (message: string, kind?: 'good' | 'critical') => void;
 }) {
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState(filters.search);
   const [data, setData] = useState<Paginated<AdminWebhook> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     setSearchInput(filters.search);
@@ -73,6 +76,24 @@ export function WebhooksTab({
             verification.
           </p>
         </div>
+        <button
+          type="button"
+          className="ghost small"
+          disabled={exporting}
+          onClick={async () => {
+            setExporting(true);
+            try {
+              await client.downloadCsv('webhooks.csv');
+              onToast('Webhooks CSV downloaded (recorded in audit log)');
+            } catch (err) {
+              onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
+            } finally {
+              setExporting(false);
+            }
+          }}
+        >
+          {exporting ? 'Exporting…' : 'Export CSV'}
+        </button>
       </header>
 
       <div className="filters">

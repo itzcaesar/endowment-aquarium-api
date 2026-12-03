@@ -92,7 +92,14 @@ export interface AdminFish {
   id: string;
   aquariumId: string;
   publicSlug: string;
-  donor: { id: string; name: string | null; nikMasked: string | null };
+  donationId: string | null;
+  donor: {
+    id: string;
+    name: string | null;
+    nik: string | null;
+    email: string | null;
+    externalId: string | null;
+  };
   tierCode: TierCode;
   species: { code: string; name: string };
   assetCode: string;
@@ -103,6 +110,7 @@ export interface AdminFish {
   mood: 'happy' | 'neutral' | 'hungry';
   lastFedAt: string | null;
   isActive: boolean;
+  deactivatedReason: string | null;
   source: string;
   sourceCode: string;
   createdAt: string;
@@ -119,23 +127,32 @@ export interface FishHistoryItem {
 
 export interface AdminDonor {
   id: string;
+  externalId: string | null;
   name: string | null;
-  nikMasked: string | null;
+  nik: string | null;
+  email: string | null;
   source: 'nik' | 'webhook';
   showNamePublicly: boolean;
   totalDonation: number;
   tierCode: TierCode | null;
+  aquariumId: string | null;
   publicSlug: string | null;
+  aquariumName: string | null;
   activeFish: number;
   points: number;
+  donationPointsGranted: number;
+  ownedAccessories: string[];
   lastSyncedAt: string | null;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface AdminDonorDetail {
   id: string;
+  externalId: string | null;
   name: string | null;
-  nikMasked: string | null;
+  nik: string | null;
+  email: string | null;
   source: 'nik' | 'webhook';
   canResync: boolean;
   showNamePublicly: boolean;
@@ -143,10 +160,19 @@ export interface AdminDonorDetail {
   tierCode: TierCode | null;
   lastSyncedAt: string | null;
   createdAt: string;
-  aquarium: { id: string; publicSlug: string } | null;
-  inventory: { points: number; ownedAccessories: string[] };
+  updatedAt: string;
+  aquarium: { id: string; publicSlug: string; name: string | null } | null;
+  inventory: { points: number; donationPointsGranted: number; ownedAccessories: string[] };
   fish: AdminFish[];
-  donations: Array<{ id: string; amount: number; status: string; donatedAt: string }>;
+  donations: Array<{
+    id: string;
+    externalDonationId: string;
+    source: string;
+    amount: number;
+    currency: string;
+    status: string;
+    donatedAt: string;
+  }>;
 }
 
 export interface AdminWebhook {

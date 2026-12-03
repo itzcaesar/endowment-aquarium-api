@@ -167,8 +167,7 @@ integration('PostgreSQL integration (isolated TEST_DATABASE_URL only)', () => {
       });
       expect(list.statusCode).toBe(200);
       const item = list.json().data.items[0];
-      expect(item.nikMasked).toBe('3171••••••••7777');
-      expect(JSON.stringify(list.json())).not.toContain('3171010101017777');
+      expect(item.nik).toBe('3171010101017777');
       return item.id as string;
     }
 
@@ -398,8 +397,7 @@ integration('PostgreSQL integration (isolated TEST_DATABASE_URL only)', () => {
         url: '/api/v1/admin/export/donors.csv',
         headers,
       });
-      expect(donorsCsv.body).not.toContain('3171010101017777');
-      expect(donorsCsv.body).toContain('3171••••••••7777');
+      expect(donorsCsv.body).toContain('3171010101017777');
       const exportsAudit = await app.inject({
         method: 'GET',
         url: '/api/v1/admin/audit?targetType=export',

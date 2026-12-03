@@ -155,7 +155,7 @@ export function FishTab({
           ref={searchRef}
           type="search"
           aria-label="Search fish"
-          placeholder="Search name, aquarium slug, NIK or fish ID (press /)"
+          placeholder="Search name, NIK, email, slug or fish ID (press /)"
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
         />
@@ -291,9 +291,7 @@ export function FishTab({
                         </td>
                         <td>
                           <div>{fish.donor.name ?? 'Anonymous donor'}</div>
-                          <div className="muted mono">
-                            {fish.donor.nikMasked ?? fish.publicSlug}
-                          </div>
+                          <div className="muted mono">{fish.donor.nik ?? fish.publicSlug}</div>
                         </td>
                         <td>
                           <span className="pill">

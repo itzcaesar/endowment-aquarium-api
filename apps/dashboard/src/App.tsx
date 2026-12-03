@@ -36,7 +36,7 @@ type DrawerState =
       presetDonor: {
         id: string;
         name: string | null;
-        nikMasked: string | null;
+        nik: string | null;
         publicSlug?: string | null;
       } | null;
     }
@@ -315,7 +315,7 @@ export function App() {
       presetDonor: {
         id: string;
         name: string | null;
-        nikMasked: string | null;
+        nik: string | null;
         publicSlug?: string | null;
       } | null = null,
     ) => {
@@ -627,6 +627,7 @@ export function App() {
               filters={webhookFilters}
               refreshSignal={refreshSignal}
               onChangeFilters={setWebhookFilters}
+              onToast={showToast}
             />
           )}
 
