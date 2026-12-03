@@ -2,11 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildQuery, type AdminClient } from '../api';
 import { numberFormat, relativeTime, rupiahFormat } from '../i18n';
-import type { AdminDonor, DonorFilters, Paginated } from '../types';
-import { Pagination, TierTag } from './UiPrimitives';
+import type { AdminCatalog, AdminDonor, DonorFilters, Paginated } from '../types';
+import { CopyButton, Pagination, TierTag } from './UiPrimitives';
+
+const DEFAULT_FILTERS: DonorFilters = {
+  search: '',
+  tier: '',
+  source: 'all',
+  sort: 'newest',
+};
 
 export function DonorsTab({
   client,
+  catalog,
   filters,
   refreshSignal,
   onChangeFilters,
@@ -15,6 +23,7 @@ export function DonorsTab({
   onToast,
 }: {
   client: AdminClient;
+  catalog: AdminCatalog | null;
   filters: DonorFilters;
   refreshSignal: number;
   onChangeFilters: (next: DonorFilters) => void;
@@ -69,6 +78,7 @@ export function DonorsTab({
           page,
           pageSize: 20,
           search: filters.search,
+          tier: filters.tier,
           source: filters.source,
           sort: filters.sort,
         })}`,
@@ -87,6 +97,12 @@ export function DonorsTab({
     void fetchDonors();
   }, [fetchDonors, refreshSignal]);
 
+  const hasCustomFilters =
+    filters.search !== '' ||
+    filters.tier !== '' ||
+    filters.source !== 'all' ||
+    filters.sort !== 'newest';
+
   return (
     <div className="card">
       <header className="card-head">
@@ -104,24 +120,6 @@ export function DonorsTab({
             onClick={async () => {
               setExporting(true);
               try {
-                await client.downloadCsv('donations.csv');
-                onToast('Donations CSV downloaded (recorded in audit log)');
-              } catch (err) {
-                onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
-              } finally {
-                setExporting(false);
-              }
-            }}
-          >
-            Export Donations CSV
-          </button>
-          <button
-            type="button"
-            className="ghost small"
-            disabled={exporting}
-            onClick={async () => {
-              setExporting(true);
-              try {
                 await client.downloadCsv('donors.csv');
                 onToast('Donors CSV downloaded (recorded in audit log)');
               } catch (err) {
@@ -131,7 +129,7 @@ export function DonorsTab({
               }
             }}
           >
-            {exporting ? 'Exporting…' : 'Export Donors CSV'}
+            {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
           <button type="button" className="small" onClick={onSyncNik}>
             Sync NIK
@@ -171,6 +169,21 @@ export function DonorsTab({
           ))}
         </div>
         <select
+          aria-label="Tier"
+          value={filters.tier}
+          onChange={(e) => {
+            setPage(1);
+            onChangeFilters({ ...filters, tier: e.target.value });
+          }}
+        >
+          <option value="">All tiers</option>
+          {(catalog?.tiers ?? []).map((t) => (
+            <option key={t.code} value={t.code}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        <select
           aria-label="Sort donors"
           value={filters.sort}
           onChange={(e) => {
@@ -183,6 +196,19 @@ export function DonorsTab({
           <option value="points_desc">Sort: Most points</option>
           <option value="synced_desc">Sort: Recently synced</option>
         </select>
+        {hasCustomFilters && (
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => {
+              setSearchInput('');
+              setPage(1);
+              onChangeFilters(DEFAULT_FILTERS);
+            }}
+          >
+            Reset
+          </button>
+        )}
       </div>
 
       <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite">
@@ -238,7 +264,12 @@ export function DonorsTab({
                             {donor.externalId ? ` · ${donor.externalId}` : ''}
                           </div>
                         </td>
-                        <td className="mono">{donor.nik ?? '—'}</td>
+                        <td className="mono">
+                          {donor.nik ?? '—'}
+                          {donor.nik && (
+                            <CopyButton value={donor.nik} onCopied={(msg) => onToast(msg)} />
+                          )}
+                        </td>
                         <td className="mono">{donor.email ?? '—'}</td>
                         <td>{donor.source === 'nik' ? 'NIK' : 'Webhook'}</td>
                         <td>

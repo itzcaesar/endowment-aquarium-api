@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
 import { createAdminClient } from './api';
-import { AuditTab } from './components/AuditTab';
+import { AuditDetailDrawer, AuditTab } from './components/AuditTab';
+import { DonationsTab } from './components/DonationsTab';
 import { DonorDetailDrawer, SyncNikDrawer } from './components/DonorDrawers';
 import { DonorsTab } from './components/DonorsTab';
 import { FishCreatorDrawer, FishEditorDrawer } from './components/FishDrawers';
 import { FishTab } from './components/FishTab';
 import { OverviewTab } from './components/OverviewTab';
 import { Drawer, IosSwitch, NavIcon } from './components/UiPrimitives';
-import { WebhooksTab } from './components/WebhooksTab';
+import { WebhookDetailDrawer, WebhooksTab } from './components/WebhooksTab';
 import { STRINGS, timeFormat } from './i18n';
 import type {
   AdminCatalog,
+  AdminWebhook,
+  AuditEntry,
   BigAquariumResponse,
   DashboardStatsResponse,
+  DonationFilters,
   DonorFilters,
   FishFilters,
   Lang,
@@ -41,7 +45,9 @@ type DrawerState =
       } | null;
     }
   | { kind: 'donor-detail'; donorId: string }
-  | { kind: 'sync-nik' };
+  | { kind: 'sync-nik' }
+  | { kind: 'webhook-detail'; webhook: AdminWebhook }
+  | { kind: 'audit-detail'; entry: AuditEntry };
 
 function readSession(key: string): string | null {
   try {
@@ -81,6 +87,7 @@ function initialTab(): TabId {
   if (
     hash === 'fish' ||
     hash === 'donors' ||
+    hash === 'donations' ||
     hash === 'webhooks' ||
     hash === 'audit' ||
     hash === 'overview'
@@ -123,8 +130,14 @@ export function App() {
   });
   const [donorFilters, setDonorFilters] = useState<DonorFilters>({
     search: '',
+    tier: '',
     source: 'all',
     sort: 'newest',
+  });
+  const [donationFilters, setDonationFilters] = useState<DonationFilters>({
+    search: '',
+    status: 'all',
+    source: 'all',
   });
   const [webhookFilters, setWebhookFilters] = useState<WebhookFilters>({
     status: 'all',
@@ -268,6 +281,7 @@ export function App() {
       opts?: {
         fish?: Partial<FishFilters>;
         donors?: Partial<DonorFilters>;
+        donations?: Partial<DonationFilters>;
         webhooks?: Partial<WebhookFilters>;
       },
     ) => {
@@ -285,9 +299,18 @@ export function App() {
       if (opts?.donors) {
         setDonorFilters({
           search: '',
+          tier: '',
           source: 'all',
           sort: 'newest',
           ...opts.donors,
+        });
+      }
+      if (opts?.donations) {
+        setDonationFilters({
+          search: '',
+          status: 'all',
+          source: 'all',
+          ...opts.donations,
         });
       }
       if (opts?.webhooks) {
@@ -358,6 +381,7 @@ export function App() {
     { id: 'overview', label: t('tabOverview') },
     { id: 'fish', label: t('tabFish') },
     { id: 'donors', label: t('tabDonors') },
+    { id: 'donations', label: t('tabDonations') },
     { id: 'webhooks', label: t('tabWebhooks') },
     { id: 'audit', label: t('tabAudit') },
   ];
@@ -373,7 +397,11 @@ export function App() {
           ? 'Donor Inspector'
           : drawer.kind === 'sync-nik'
             ? 'Sync Donor by NIK'
-            : '';
+            : drawer.kind === 'webhook-detail'
+              ? 'Webhook Payload Inspector'
+              : drawer.kind === 'audit-detail'
+                ? 'Audit Entry Inspector'
+                : '';
 
   if (!token) {
     return (
@@ -612,11 +640,23 @@ export function App() {
           {activeTab === 'donors' && (
             <DonorsTab
               client={client}
+              catalog={catalog}
               filters={donorFilters}
               refreshSignal={refreshSignal}
               onChangeFilters={setDonorFilters}
               onOpenDonor={(donorId) => void openDonorDetail(donorId)}
               onSyncNik={() => setDrawer({ kind: 'sync-nik' })}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'donations' && (
+            <DonationsTab
+              client={client}
+              filters={donationFilters}
+              refreshSignal={refreshSignal}
+              onChangeFilters={setDonationFilters}
+              onOpenDonor={(donorId) => void openDonorDetail(donorId)}
               onToast={showToast}
             />
           )}
@@ -627,6 +667,7 @@ export function App() {
               filters={webhookFilters}
               refreshSignal={refreshSignal}
               onChangeFilters={setWebhookFilters}
+              onOpenWebhook={(webhook) => setDrawer({ kind: 'webhook-detail', webhook })}
               onToast={showToast}
             />
           )}
@@ -637,6 +678,8 @@ export function App() {
               refreshSignal={refreshSignal}
               onOpenFish={(fishId) => void openFishEditor(fishId)}
               onOpenDonor={(donorId) => void openDonorDetail(donorId)}
+              onOpenAudit={(entry) => setDrawer({ kind: 'audit-detail', entry })}
+              onToast={showToast}
             />
           )}
         </main>
@@ -696,6 +739,24 @@ export function App() {
               void loadStats();
               void openDonorDetail(donorId);
             }}
+            onToast={showToast}
+          />
+        )}
+        {drawer.kind === 'webhook-detail' && (
+          <WebhookDetailDrawer
+            webhook={drawer.webhook}
+            onSearchDonation={(donationRef) => {
+              setDrawer({ kind: 'none' });
+              handleNavigate('donations', { donations: { search: donationRef } });
+            }}
+            onToast={showToast}
+          />
+        )}
+        {drawer.kind === 'audit-detail' && (
+          <AuditDetailDrawer
+            entry={drawer.entry}
+            onOpenFish={(fishId) => void openFishEditor(fishId)}
+            onOpenDonor={(donorId) => void openDonorDetail(donorId)}
             onToast={showToast}
           />
         )}

@@ -10,8 +10,10 @@ import type { AppStore } from '../../store/types.js';
 import { requireAdmin } from './admin-auth.js';
 import {
   auditQuerySchema,
+  donationListQuerySchema,
   donorListQuerySchema,
   donorUpdateSchema,
+  fishBatchSchema,
   fishCreateSchema,
   fishListQuerySchema,
   fishUpdateSchema,
@@ -99,6 +101,15 @@ export async function registerAdminRoutes(
     return successEnvelope(request.id, await admin.createFish(input, actor(request), new Date()));
   });
 
+  app.post('/api/v1/admin/fish/batch', writeLimit, async (request) => {
+    const admin = guard(request);
+    const input = parseInput(fishBatchSchema, request.body);
+    return successEnvelope(
+      request.id,
+      await admin.batchUpdateFish(input, actor(request), new Date()),
+    );
+  });
+
   app.patch('/api/v1/admin/fish/:id', writeLimit, async (request) => {
     const admin = guard(request);
     const input = parseInput(fishUpdateSchema, request.body);
@@ -117,7 +128,9 @@ export async function registerAdminRoutes(
   app.get('/api/v1/admin/export/:kind', writeLimit, async (request, reply) => {
     const admin = guard(request);
     const { kind } = parseInput(
-      z.object({ kind: z.enum(['donors.csv', 'fish.csv', 'donations.csv', 'webhooks.csv']) }),
+      z.object({
+        kind: z.enum(['donors.csv', 'fish.csv', 'donations.csv', 'webhooks.csv', 'audit.csv']),
+      }),
       request.params,
     );
     const stamp = new Date().toISOString().slice(0, 10);
@@ -240,8 +253,10 @@ export async function registerAdminRoutes(
         ]),
       );
     } else if (kind === 'donations.csv') {
-      const rows = await admin.listAllDonations();
-      count = rows.length;
+      const items = await collectAll((p) =>
+        admin.listDonations({ page: p, pageSize: 1_000, status: 'all', source: 'all' }),
+      );
+      count = items.length;
       csv = toCsv(
         [
           'id',
@@ -260,25 +275,25 @@ export async function registerAdminRoutes(
           'created_at',
           'updated_at',
         ],
-        rows.map((r) => [
+        items.map((r) => [
           r.id,
-          r.donor_id,
-          r.donor_external_id,
-          r.donor_nik,
-          r.donor_name,
-          r.donor_email,
-          r.webhook_event_id,
+          r.donorId,
+          r.donorExternalId,
+          r.donorNik,
+          r.donorName,
+          r.donorEmail,
+          r.webhookEventId,
           r.source,
-          r.external_donation_id,
-          Number(r.amount),
+          r.externalDonationId,
+          r.amount,
           r.currency,
           r.status,
-          new Date(r.donated_at).toISOString(),
-          new Date(r.created_at).toISOString(),
-          new Date(r.updated_at).toISOString(),
+          r.donatedAt,
+          r.createdAt,
+          r.updatedAt,
         ]),
       );
-    } else {
+    } else if (kind === 'webhooks.csv') {
       const items = await collectAll((p) =>
         admin.listWebhooks({ page: p, pageSize: 1_000, status: 'all' }),
       );
@@ -309,6 +324,31 @@ export async function registerAdminRoutes(
           JSON.stringify(w.payload),
           w.receivedAt,
           w.processedAt,
+        ]),
+      );
+    } else {
+      const items = await collectAll((p) => admin.listAudit({ page: p, pageSize: 1_000 }));
+      count = items.length;
+      csv = toCsv(
+        [
+          'id',
+          'action',
+          'target_type',
+          'target_id',
+          'changes_json',
+          'reason',
+          'actor',
+          'created_at',
+        ],
+        items.map((entry) => [
+          entry.id,
+          entry.action,
+          entry.targetType,
+          entry.targetId,
+          JSON.stringify(entry.changes),
+          entry.reason,
+          entry.actorIp,
+          entry.createdAt,
         ]),
       );
     }
@@ -387,6 +427,14 @@ export async function registerAdminRoutes(
       reason,
     );
     return successEnvelope(request.id, await admin.getDonor(donorId, new Date()));
+  });
+
+  app.get('/api/v1/admin/donations', hidden, async (request) => {
+    const admin = guard(request);
+    return successEnvelope(
+      request.id,
+      await admin.listDonations(parseInput(donationListQuerySchema, request.query)),
+    );
   });
 
   app.get('/api/v1/admin/webhooks', hidden, async (request) => {

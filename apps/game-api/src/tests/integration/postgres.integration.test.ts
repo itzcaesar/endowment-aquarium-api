@@ -410,6 +410,31 @@ integration('PostgreSQL integration (isolated TEST_DATABASE_URL only)', () => {
         (await app.inject({ method: 'GET', url: '/api/v1/admin/export/secrets.csv', headers }))
           .statusCode,
       ).toBe(400);
+
+      const batchFeed = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/fish/batch',
+        headers,
+        payload: { action: 'feed', fishIds: [fishId], reason: 'batch check' },
+      });
+      expect(batchFeed.statusCode).toBe(200);
+      expect(batchFeed.json().data.updatedCount).toBe(1);
+
+      const donationsList = await app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/donations?status=confirmed',
+        headers,
+      });
+      expect(donationsList.statusCode).toBe(200);
+      expect(Array.isArray(donationsList.json().data.items)).toBe(true);
+
+      const auditCsv = await app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/export/audit.csv',
+        headers,
+      });
+      expect(auditCsv.statusCode).toBe(200);
+      expect(auditCsv.body).toContain('batch check');
     });
 
     it('persists Endowment lookup history across app restarts', async () => {

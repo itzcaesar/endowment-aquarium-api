@@ -13,6 +13,7 @@ import {
 import type {
   BigAquariumResponse,
   DashboardStatsResponse,
+  DonationFilters,
   DonorFilters,
   FishFilters,
   HealthStatus,
@@ -277,6 +278,7 @@ export function OverviewTab({
     opts?: {
       fish?: Partial<FishFilters>;
       donors?: Partial<DonorFilters>;
+      donations?: Partial<DonationFilters>;
       webhooks?: Partial<WebhookFilters>;
     },
   ) => void;
@@ -399,7 +401,7 @@ export function OverviewTab({
                   display: compactRupiah(stats.totalDonationIdr || 0),
                   title: rupiahFormat.format(stats.totalDonationIdr || 0),
                   sub: `${numberFormat.format(stats.donations.confirmed)} confirmed`,
-                  onClick: () => onNavigate('donors', { donors: { sort: 'donation_desc' } }),
+                  onClick: () => onNavigate('donations', { donations: { status: 'confirmed' } }),
                 },
                 {
                   label: t('kpiDonors'),
@@ -755,7 +757,20 @@ export function OverviewTab({
                 </li>
               ))}
             </ul>
-            <h4 className="sub-title">{t('donationsRecorded')}</h4>
+            <div
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}
+            >
+              <h4 className="sub-title" style={{ flex: 1 }}>
+                {t('donationsRecorded')}
+              </h4>
+              <button
+                type="button"
+                className="link"
+                onClick={() => onNavigate('donations', { donations: { status: 'all' } })}
+              >
+                {t('inspectAll')}
+              </button>
+            </div>
             <div className="mini-stats">
               {[
                 ['Confirmed', numberFormat.format(stats.donations.confirmed)],

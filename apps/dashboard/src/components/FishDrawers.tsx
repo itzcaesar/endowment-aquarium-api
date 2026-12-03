@@ -8,6 +8,7 @@ import {
   ActivePill,
   ColorPickerControl,
   ConfirmButton,
+  CopyButton,
   TierTag,
 } from './UiPrimitives';
 
@@ -138,12 +139,22 @@ export function FishEditorDrawer({
 
         <p className="muted">
           Owner: {fish.donor.name ?? 'Anonymous donor'}
-          {fish.donor.nik ? ` · NIK ${fish.donor.nik}` : ''}
+          {fish.donor.nik ? (
+            <>
+              {' · '}
+              <span className="mono">NIK {fish.donor.nik}</span>
+              <CopyButton value={fish.donor.nik} onCopied={(m) => onToast(m)} />
+            </>
+          ) : (
+            ''
+          )}
           {fish.donor.email ? ` · ${fish.donor.email}` : ''} ·{' '}
           <button type="button" className="link" onClick={() => onOpenDonor(fish.donor.id)}>
             Open donor
           </button>{' '}
-          · Created {relativeTime(fish.createdAt)} · {fish.source}
+          · Slug <span className="mono">{fish.publicSlug}</span>
+          <CopyButton value={fish.publicSlug} onCopied={(m) => onToast(m)} /> · Created{' '}
+          {relativeTime(fish.createdAt)} · {fish.source}
         </p>
 
         <div className="field">

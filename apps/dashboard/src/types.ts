@@ -2,7 +2,7 @@ export type TierCode = 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
 export type HealthStatus = 'good' | 'warning' | 'critical' | 'unknown';
 export type Lang = 'en' | 'id';
 export type Theme = 'light' | 'dark';
-export type TabId = 'overview' | 'fish' | 'donors' | 'webhooks' | 'audit';
+export type TabId = 'overview' | 'fish' | 'donors' | 'donations' | 'webhooks' | 'audit';
 
 export interface Paginated<T> {
   items: T[];
@@ -187,8 +187,28 @@ export interface AdminWebhook {
   donationId: string | null;
   amount: number | null;
   currency: string | null;
+  payload: Record<string, unknown>;
   receivedAt: string;
   processedAt: string | null;
+}
+
+export interface AdminDonation {
+  id: string;
+  donorId: string;
+  donorExternalId: string | null;
+  donorNik: string | null;
+  donorName: string | null;
+  donorEmail: string | null;
+  donorTierCode: TierCode | null;
+  webhookEventId: string | null;
+  source: string;
+  externalDonationId: string;
+  amount: number;
+  currency: string;
+  status: 'confirmed' | 'refunded';
+  donatedAt: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AuditEntry {
@@ -213,8 +233,15 @@ export interface FishFilters {
 
 export interface DonorFilters {
   search: string;
+  tier: string;
   source: 'all' | 'nik' | 'webhook';
   sort: 'newest' | 'donation_desc' | 'points_desc' | 'synced_desc';
+}
+
+export interface DonationFilters {
+  search: string;
+  status: 'all' | 'confirmed' | 'refunded';
+  source: 'all' | 'nik' | 'webhook';
 }
 
 export interface WebhookFilters {

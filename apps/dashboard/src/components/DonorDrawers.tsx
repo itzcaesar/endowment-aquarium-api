@@ -9,7 +9,14 @@ import {
   rupiahFormat,
 } from '../i18n';
 import type { AdminCatalog, AdminDonorDetail } from '../types';
-import { ActivePill, ConfirmButton, HungerMeter, IosSwitch, TierTag } from './UiPrimitives';
+import {
+  ActivePill,
+  ConfirmButton,
+  CopyButton,
+  HungerMeter,
+  IosSwitch,
+  TierTag,
+} from './UiPrimitives';
 
 export function SyncNikDrawer({
   client,
@@ -248,10 +255,23 @@ export function DonorDetailDrawer({
       <section className="section">
         <div className="summary">
           <TierTag code={donor.tierCode} />
-          <span className="mono">{donor.nik ?? 'No NIK (webhook donor)'}</span>
-          {donor.email && <span className="mono muted">{donor.email}</span>}
+          <span className="mono">
+            {donor.nik ?? 'No NIK (webhook donor)'}
+            {donor.nik && <CopyButton value={donor.nik} onCopied={(m) => onToast(m)} />}
+          </span>
+          {donor.email && (
+            <span className="mono muted">
+              {donor.email}
+              <CopyButton value={donor.email} onCopied={(m) => onToast(m)} />
+            </span>
+          )}
           {donor.externalId && <span className="mono muted">{donor.externalId}</span>}
-          {donor.aquarium && <span className="muted mono">{donor.aquarium.publicSlug}</span>}
+          {donor.aquarium && (
+            <span className="muted mono">
+              {donor.aquarium.publicSlug}
+              <CopyButton value={donor.aquarium.publicSlug} onCopied={(m) => onToast(m)} />
+            </span>
+          )}
         </div>
 
         <div className="mini-stats">

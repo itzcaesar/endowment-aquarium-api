@@ -1,21 +1,121 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildQuery, type AdminClient } from '../api';
 import { dateTimeFormat, relativeTime, rupiahFormat } from '../i18n';
 import type { AdminWebhook, Paginated, WebhookFilters } from '../types';
-import { Pagination, WebhookStatusPill } from './UiPrimitives';
+import { CopyButton, Pagination, WebhookStatusPill } from './UiPrimitives';
+
+const DEFAULT_FILTERS: WebhookFilters = {
+  status: 'all',
+  search: '',
+};
+
+export function WebhookDetailDrawer({
+  webhook,
+  onSearchDonation,
+  onToast,
+}: {
+  webhook: AdminWebhook;
+  onSearchDonation: (donationRef: string) => void;
+  onToast: (message: string, kind?: 'good' | 'critical') => void;
+}) {
+  const payloadJson = JSON.stringify(webhook.payload ?? {}, null, 2);
+
+  return (
+    <div>
+      <div className="summary">
+        <WebhookStatusPill status={webhook.status} />
+        <span className={`pill-tag ${webhook.signatureValid ? 'is-good' : 'is-critical'}`}>
+          {webhook.signatureValid ? 'HMAC valid' : 'HMAC invalid'}
+        </span>
+        <span className="muted mono">{webhook.source}</span>
+      </div>
+
+      <dl className="detail-grid">
+        <div>
+          <dt>Event ID</dt>
+          <dd className="mono">
+            {webhook.externalEventId}
+            <CopyButton value={webhook.externalEventId} onCopied={(m) => onToast(m)} />
+          </dd>
+        </div>
+        <div>
+          <dt>Event type</dt>
+          <dd className="mono">{webhook.eventType}</dd>
+        </div>
+        <div>
+          <dt>Received</dt>
+          <dd>{dateTimeFormat.format(new Date(webhook.receivedAt))}</dd>
+        </div>
+        <div>
+          <dt>Processed</dt>
+          <dd>
+            {webhook.processedAt ? dateTimeFormat.format(new Date(webhook.processedAt)) : '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>Attempts</dt>
+          <dd>{webhook.processingAttempts}</dd>
+        </div>
+        <div>
+          <dt>Amount</dt>
+          <dd>{webhook.amount !== null ? rupiahFormat.format(webhook.amount) : '—'}</dd>
+        </div>
+        <div>
+          <dt>Donation ref</dt>
+          <dd className="mono">
+            {webhook.donationId ?? '—'}
+            {webhook.donationId && (
+              <CopyButton value={webhook.donationId} onCopied={(m) => onToast(m)} />
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Error message</dt>
+          <dd className={webhook.errorMessage ? 'error' : 'muted'}>
+            {webhook.errorMessage ?? 'None'}
+          </dd>
+        </div>
+      </dl>
+
+      <div className="actions" style={{ marginBottom: '12px' }}>
+        <CopyButton
+          value={payloadJson}
+          label="Copy JSON payload"
+          onCopied={() => onToast('Copied webhook payload JSON')}
+        />
+        {webhook.donationId && (
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => onSearchDonation(webhook.donationId!)}
+          >
+            Find in donations ledger
+          </button>
+        )}
+      </div>
+
+      <section className="section">
+        <h3>Raw webhook payload</h3>
+        <pre className="json-pre">{payloadJson}</pre>
+      </section>
+    </div>
+  );
+}
 
 export function WebhooksTab({
   client,
   filters,
   refreshSignal,
   onChangeFilters,
+  onOpenWebhook,
   onToast,
 }: {
   client: AdminClient;
   filters: WebhookFilters;
   refreshSignal: number;
   onChangeFilters: (next: WebhookFilters) => void;
+  onOpenWebhook: (webhook: AdminWebhook) => void;
   onToast: (message: string, kind?: 'good' | 'critical') => void;
 }) {
   const [page, setPage] = useState(1);
@@ -24,6 +124,7 @@ export function WebhooksTab({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setSearchInput(filters.search);
@@ -38,6 +139,21 @@ export function WebhooksTab({
     }, 240);
     return () => clearTimeout(handle);
   }, [searchInput, filters, onChangeFilters]);
+
+  useEffect(() => {
+    const onSlash = (e: KeyboardEvent) => {
+      if (
+        e.key === '/' &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onSlash);
+    return () => window.removeEventListener('keydown', onSlash);
+  }, []);
 
   const fetchWebhooks = useCallback(async () => {
     setLoading(true);
@@ -66,14 +182,15 @@ export function WebhooksTab({
     void fetchWebhooks();
   }, [fetchWebhooks, refreshSignal]);
 
+  const hasCustomFilters = filters.status !== 'all' || filters.search !== '';
+
   return (
     <div className="card">
       <header className="card-head">
         <div>
           <h3>Webhooks</h3>
           <p className="muted">
-            Inbound signed webhooks from Endowment. Inspect failures, duplicates, and HMAC
-            verification.
+            Inbound signed webhooks from Endowment. Click any row to inspect the full JSON payload.
           </p>
         </div>
         <button
@@ -98,9 +215,10 @@ export function WebhooksTab({
 
       <div className="filters">
         <input
+          ref={searchRef}
           type="search"
           aria-label="Search webhooks"
-          placeholder="Search event ID, event type, or error message"
+          placeholder="Search event ID, event type, or error message (press /)"
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
         />
@@ -128,6 +246,19 @@ export function WebhooksTab({
             </button>
           ))}
         </div>
+        {hasCustomFilters && (
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => {
+              setSearchInput('');
+              setPage(1);
+              onChangeFilters(DEFAULT_FILTERS);
+            }}
+          >
+            Reset
+          </button>
+        )}
       </div>
 
       <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite">
@@ -161,7 +292,15 @@ export function WebhooksTab({
                     </tr>
                   ) : (
                     data.items.map((wh) => (
-                      <tr key={wh.id}>
+                      <tr
+                        key={wh.id}
+                        className="clickable"
+                        tabIndex={0}
+                        onClick={() => onOpenWebhook(wh)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') onOpenWebhook(wh);
+                        }}
+                      >
                         <td title={dateTimeFormat.format(new Date(wh.receivedAt))}>
                           {relativeTime(wh.receivedAt)}
                         </td>

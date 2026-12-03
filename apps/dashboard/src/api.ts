@@ -19,11 +19,12 @@ export function buildQuery(params: Record<string, string | number | undefined | 
   return str ? `?${str}` : '';
 }
 
+export type CsvExportKind =
+  'fish.csv' | 'donors.csv' | 'donations.csv' | 'webhooks.csv' | 'audit.csv';
+
 export interface AdminClient {
   request: <T>(method: string, path: string, body?: unknown) => Promise<T>;
-  downloadCsv: (
-    kind: 'fish.csv' | 'donors.csv' | 'donations.csv' | 'webhooks.csv',
-  ) => Promise<void>;
+  downloadCsv: (kind: CsvExportKind) => Promise<void>;
 }
 
 export function createAdminClient(
@@ -75,9 +76,7 @@ export function createAdminClient(
     return payload.data;
   }
 
-  async function downloadCsv(
-    kind: 'fish.csv' | 'donors.csv' | 'donations.csv' | 'webhooks.csv',
-  ): Promise<void> {
+  async function downloadCsv(kind: CsvExportKind): Promise<void> {
     const response = await fetch(`/api/v1/admin/export/${kind}`, {
       headers: headers(),
       cache: 'no-store',

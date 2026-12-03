@@ -43,6 +43,15 @@ export function NavIcon({ tab }: { tab: TabId }) {
       </svg>
     );
   }
+  if (tab === 'donations') {
+    return (
+      <svg {...props}>
+        <rect x={3.2} y={4.5} width={13.6} height={11} rx={2} />
+        <path d="M3.2 8.2h13.6" />
+        <path d="M6.5 12h4.2" />
+      </svg>
+    );
+  }
   if (tab === 'webhooks') {
     return (
       <svg {...props}>
@@ -398,6 +407,35 @@ export function AccessoryControl({
         />
       )}
     </div>
+  );
+}
+
+export function CopyButton({
+  value,
+  label = 'Copy',
+  onCopied,
+}: {
+  value: string;
+  label?: string;
+  onCopied?: (message: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="copy-btn"
+      title={`Copy ${value}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        void navigator.clipboard?.writeText(value).then(() => {
+          setCopied(true);
+          onCopied?.(`Copied ${value}`);
+          window.setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+    >
+      {copied ? 'Copied' : label}
+    </button>
   );
 }
 

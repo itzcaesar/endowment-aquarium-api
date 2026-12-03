@@ -1607,3 +1607,96 @@ td.wrap {
   padding-top: 18px;
   border-top: 1px solid var(--separator);
 }
+
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--bg-fill);
+  color: var(--label-secondary);
+}
+
+.copy-btn:hover {
+  background: var(--bg-fill-strong);
+  color: var(--label);
+}
+
+.check-col {
+  width: 34px;
+  text-align: center;
+}
+
+.batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid rgba(0, 122, 255, 0.22);
+}
+
+.batch-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label);
+}
+
+.batch-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-reason {
+  min-width: 180px;
+  max-width: 240px;
+}
+
+.json-pre {
+  margin: 8px 0 0;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-fill);
+  color: var(--label);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-fill);
+  margin-bottom: 16px;
+}
+
+.detail-grid dt {
+  font-size: 11.5px;
+  color: var(--label-secondary);
+  margin-bottom: 2px;
+}
+
+.detail-grid dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  word-break: break-word;
+}

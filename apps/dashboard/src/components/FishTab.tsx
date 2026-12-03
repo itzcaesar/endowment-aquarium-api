@@ -6,6 +6,8 @@ import type { AdminCatalog, AdminFish, FishFilters, Paginated } from '../types';
 import {
   ActivePill,
   ColorSwatch,
+  ConfirmButton,
+  CopyButton,
   FishGlyph,
   HungerMeter,
   Pagination,
@@ -46,11 +48,15 @@ export function FishTab({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [batchReason, setBatchReason] = useState('');
+  const [batchBusy, setBatchBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setSearchInput(filters.search);
     setPage(1);
+    setSelectedIds(new Set());
   }, [filters]);
 
   useEffect(() => {
@@ -107,6 +113,55 @@ export function FishTab({
   useEffect(() => {
     void fetchFish();
   }, [fetchFish, refreshSignal]);
+
+  const visibleIds = (data?.items ?? []).map((f) => f.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+
+  function toggleRow(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAllVisible() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleIds.forEach((id) => next.delete(id));
+      } else {
+        visibleIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  }
+
+  async function runBatch(action: 'feed' | 'activate' | 'deactivate') {
+    const fishIds = [...selectedIds];
+    if (fishIds.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const res = await client.request<{ updatedCount: number }>('POST', '/fish/batch', {
+        action,
+        fishIds,
+        reason: batchReason.trim() || undefined,
+      });
+      const verb =
+        action === 'feed' ? 'Fed' : action === 'activate' ? 'Reactivated' : 'Deactivated';
+      onToast(`${verb} ${res.updatedCount} fish`);
+      setSelectedIds(new Set());
+      setBatchReason('');
+      await fetchFish();
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'UNAUTHORIZED') {
+        onToast(err instanceof Error ? err.message : 'Batch action failed', 'critical');
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+  }
 
   const hasCustomFilters =
     filters.search !== '' ||
@@ -242,6 +297,55 @@ export function FishTab({
         )}
       </div>
 
+      {selectedIds.size > 0 && (
+        <div className="batch-bar" role="region" aria-label="Bulk fish actions">
+          <div className="batch-bar-left">
+            <span>{selectedIds.size} selected</span>
+            <button
+              type="button"
+              className="ghost small"
+              disabled={batchBusy}
+              onClick={() => setSelectedIds(new Set())}
+            >
+              Clear
+            </button>
+          </div>
+          <div className="batch-bar-actions">
+            <input
+              type="text"
+              className="batch-reason"
+              aria-label="Bulk action reason"
+              maxLength={500}
+              placeholder="Optional audit reason"
+              value={batchReason}
+              disabled={batchBusy}
+              onChange={(e) => setBatchReason(e.target.value)}
+            />
+            <button
+              type="button"
+              className="small"
+              disabled={batchBusy}
+              onClick={() => void runBatch('feed')}
+            >
+              Feed to 100%
+            </button>
+            <button
+              type="button"
+              className="secondary small"
+              disabled={batchBusy}
+              onClick={() => void runBatch('activate')}
+            >
+              Activate
+            </button>
+            <ConfirmButton
+              label="Deactivate"
+              confirmLabel="Confirm deactivate"
+              onConfirm={() => runBatch('deactivate')}
+            />
+          </div>
+        </div>
+      )}
+
       <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite">
         {error ? (
           <p className="error">{error}</p>
@@ -253,6 +357,14 @@ export function FishTab({
               <table className="data-table">
                 <thead>
                   <tr>
+                    <th scope="col" className="check-col">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible fish"
+                        checked={allVisibleSelected}
+                        onChange={toggleAllVisible}
+                      />
+                    </th>
                     <th scope="col">Fish</th>
                     <th scope="col">Species</th>
                     <th scope="col">Tier</th>
@@ -266,7 +378,7 @@ export function FishTab({
                 <tbody>
                   {data.items.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="empty">
+                      <td colSpan={9} className="empty">
                         No fish match these filters.
                       </td>
                     </tr>
@@ -281,6 +393,14 @@ export function FishTab({
                           if (e.key === 'Enter') onOpenFish(fish.id);
                         }}
                       >
+                        <td className="check-col" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${fish.displayName ?? fish.species.name}`}
+                            checked={selectedIds.has(fish.id)}
+                            onChange={() => toggleRow(fish.id)}
+                          />
+                        </td>
                         <td>
                           <strong>{fish.displayName ?? fish.species.name}</strong>
                           <div className="muted mono">{fish.id.slice(0, 8)}</div>
@@ -291,7 +411,15 @@ export function FishTab({
                         </td>
                         <td>
                           <div>{fish.donor.name ?? 'Anonymous donor'}</div>
-                          <div className="muted mono">{fish.donor.nik ?? fish.publicSlug}</div>
+                          <div className="muted mono">
+                            {fish.donor.nik ?? fish.publicSlug}
+                            {(fish.donor.nik ?? fish.publicSlug) && (
+                              <CopyButton
+                                value={fish.donor.nik ?? fish.publicSlug}
+                                onCopied={(msg) => onToast(msg)}
+                              />
+                            )}
+                          </div>
                         </td>
                         <td>
                           <span className="pill">

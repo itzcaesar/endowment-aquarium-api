@@ -7,8 +7,10 @@ import { calculateHunger, moodForHunger } from '../fish/hunger-service.js';
 import { AppError } from '../../shared/errors.js';
 import type {
   AuditQuery,
+  DonationListQuery,
   DonorListQuery,
   DonorUpdateInput,
+  FishBatchInput,
   FishCreateInput,
   FishListQuery,
   FishUpdateInput,
@@ -258,91 +260,113 @@ export class AdminService {
   }
 
   public async updateFish(id: string, input: FishUpdateInput, actor: AdminActor, now: Date) {
+    return this.sql.begin(async (tx) => this.updateFishTx(tx, id, input, actor, now));
+  }
+
+  public async batchUpdateFish(input: FishBatchInput, actor: AdminActor, now: Date) {
+    const patch: Partial<FishUpdateInput> =
+      input.action === 'feed'
+        ? { hunger: 100, reason: input.reason }
+        : { isActive: input.action === 'activate', reason: input.reason };
+    const uniqueIds = [...new Set(input.fishIds)];
     return this.sql.begin(async (tx) => {
-      // Lock first, then read: the snapshot cannot go stale before the update.
-      const lockedRows = await tx`select id from fish where id = ${id}::uuid for update`;
-      if (lockedRows.length === 0)
-        throw new AppError(404, 'FISH_NOT_FOUND', 'Fish tidak ditemukan');
-      const before = await this.getFish(id, now, tx);
-
-      if (input.speciesCode) await this.speciesFor(tx, input.speciesCode);
-      const nowIso = now.toISOString();
-      // Only the fields the admin sent are written, so concurrent player changes to other
-      // fields (e.g. appearance) are never overwritten.
-      const sets = [
-        input.displayName !== undefined ? tx`display_name = ${input.displayName}` : null,
-        input.tierCode !== undefined ? tx`tier_code = ${input.tierCode}` : null,
-        input.speciesCode !== undefined ? tx`species_code = ${input.speciesCode}` : null,
-        input.colorCode !== undefined ? tx`color_code = ${input.colorCode}` : null,
-        input.accessoryCode !== undefined ? tx`accessory_code = ${input.accessoryCode}` : null,
-        input.isActive !== undefined
-          ? tx`is_active = ${input.isActive},
-               deactivated_reason = ${input.isActive ? null : 'admin'}`
-          : null,
-        input.hunger !== undefined
-          ? tx`hunger = ${input.hunger}, last_fed_at = ${nowIso}::timestamptz`
-          : null,
-      ].filter((fragment) => fragment !== null);
-      const assignments = sets.reduce((joined, fragment) => tx`${joined}, ${fragment}`);
-      await tx`update fish set ${assignments}, updated_at = ${nowIso}::timestamptz
-               where id = ${id}::uuid`;
-      const after = await this.getFish(id, now, tx);
-
-      const changes: Record<string, { from: unknown; to: unknown }> = {};
-      const compare: Array<[string, unknown, unknown]> = [
-        ['displayName', before.displayName, after.displayName],
-        ['tierCode', before.tierCode, after.tierCode],
-        ['speciesCode', before.species.code, after.species.code],
-        ['colorCode', before.colorCode, after.colorCode],
-        ['accessoryCode', before.accessoryCode, after.accessoryCode],
-        ['isActive', before.isActive, after.isActive],
-      ];
-      for (const [key, from, to] of compare) if (from !== to) changes[key] = { from, to };
-      if (input.hunger !== undefined) changes.hunger = { from: before.hunger, to: input.hunger };
-
-      // Emit the same event types the Unity client already understands.
-      const aquariumId = after.aquariumId;
-      if (changes.isActive) {
-        await this.gameEvent(
-          tx,
-          aquariumId,
-          id,
-          // Reactivation reuses fish.created so existing Unity clients re-spawn the fish.
-          after.isActive ? 'fish.created' : 'fish.deactivated',
-          after.isActive
-            ? {
-                tierCode: after.tierCode,
-                speciesCode: after.species.code,
-                source: 'admin',
-                reactivated: true,
-              }
-            : { reason: 'admin' },
-        );
+      const updated = [];
+      for (const id of uniqueIds) {
+        updated.push(await this.updateFishTx(tx, id, patch, actor, now));
       }
-      if (changes.tierCode || changes.speciesCode) {
-        await this.gameEvent(tx, aquariumId, id, 'fish.tier_changed', {
-          tierCode: after.tierCode,
-          speciesCode: after.species.code,
-          source: 'admin',
-        });
-      }
-      if (changes.colorCode || changes.accessoryCode || changes.displayName) {
-        await this.gameEvent(tx, aquariumId, id, 'fish.customized', {
-          colorCode: after.colorCode,
-          accessoryCode: after.accessoryCode,
-          source: 'admin',
-        });
-      }
-      if (changes.hunger) {
-        await this.gameEvent(tx, aquariumId, id, 'fish.fed', {
-          hunger: input.hunger,
-          source: 'admin',
-        });
-      }
-
-      await this.audit(tx, actor, 'fish.update', 'fish', id, changes, input.reason);
-      return after;
+      return { updatedCount: updated.length, items: updated };
     });
+  }
+
+  private async updateFishTx(
+    tx: TransactionSql,
+    id: string,
+    input: Partial<FishUpdateInput>,
+    actor: AdminActor,
+    now: Date,
+  ) {
+    // Lock first, then read: the snapshot cannot go stale before the update.
+    const lockedRows = await tx`select id from fish where id = ${id}::uuid for update`;
+    if (lockedRows.length === 0) throw new AppError(404, 'FISH_NOT_FOUND', 'Fish tidak ditemukan');
+    const before = await this.getFish(id, now, tx);
+
+    if (input.speciesCode) await this.speciesFor(tx, input.speciesCode);
+    const nowIso = now.toISOString();
+    // Only the fields the admin sent are written, so concurrent player changes to other
+    // fields (e.g. appearance) are never overwritten.
+    const sets = [
+      input.displayName !== undefined ? tx`display_name = ${input.displayName}` : null,
+      input.tierCode !== undefined ? tx`tier_code = ${input.tierCode}` : null,
+      input.speciesCode !== undefined ? tx`species_code = ${input.speciesCode}` : null,
+      input.colorCode !== undefined ? tx`color_code = ${input.colorCode}` : null,
+      input.accessoryCode !== undefined ? tx`accessory_code = ${input.accessoryCode}` : null,
+      input.isActive !== undefined
+        ? tx`is_active = ${input.isActive},
+               deactivated_reason = ${input.isActive ? null : 'admin'}`
+        : null,
+      input.hunger !== undefined
+        ? tx`hunger = ${input.hunger}, last_fed_at = ${nowIso}::timestamptz`
+        : null,
+    ].filter((fragment) => fragment !== null);
+    const assignments = sets.reduce((joined, fragment) => tx`${joined}, ${fragment}`);
+    await tx`update fish set ${assignments}, updated_at = ${nowIso}::timestamptz
+             where id = ${id}::uuid`;
+    const after = await this.getFish(id, now, tx);
+
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    const compare: Array<[string, unknown, unknown]> = [
+      ['displayName', before.displayName, after.displayName],
+      ['tierCode', before.tierCode, after.tierCode],
+      ['speciesCode', before.species.code, after.species.code],
+      ['colorCode', before.colorCode, after.colorCode],
+      ['accessoryCode', before.accessoryCode, after.accessoryCode],
+      ['isActive', before.isActive, after.isActive],
+    ];
+    for (const [key, from, to] of compare) if (from !== to) changes[key] = { from, to };
+    if (input.hunger !== undefined) changes.hunger = { from: before.hunger, to: input.hunger };
+
+    // Emit the same event types the Unity client already understands.
+    const aquariumId = after.aquariumId;
+    if (changes.isActive) {
+      await this.gameEvent(
+        tx,
+        aquariumId,
+        id,
+        // Reactivation reuses fish.created so existing Unity clients re-spawn the fish.
+        after.isActive ? 'fish.created' : 'fish.deactivated',
+        after.isActive
+          ? {
+              tierCode: after.tierCode,
+              speciesCode: after.species.code,
+              source: 'admin',
+              reactivated: true,
+            }
+          : { reason: 'admin' },
+      );
+    }
+    if (changes.tierCode || changes.speciesCode) {
+      await this.gameEvent(tx, aquariumId, id, 'fish.tier_changed', {
+        tierCode: after.tierCode,
+        speciesCode: after.species.code,
+        source: 'admin',
+      });
+    }
+    if (changes.colorCode || changes.accessoryCode || changes.displayName) {
+      await this.gameEvent(tx, aquariumId, id, 'fish.customized', {
+        colorCode: after.colorCode,
+        accessoryCode: after.accessoryCode,
+        source: 'admin',
+      });
+    }
+    if (changes.hunger) {
+      await this.gameEvent(tx, aquariumId, id, 'fish.fed', {
+        hunger: input.hunger,
+        source: 'admin',
+      });
+    }
+
+    await this.audit(tx, actor, 'fish.update', 'fish', id, changes, input.reason);
+    return after;
   }
 
   /** Game events and admin audit entries for one fish, newest first. */
@@ -398,6 +422,7 @@ export class AdminService {
     const search = query.search ? `%${query.search.replace(/[%_\\]/g, '\\$&')}%` : null;
     const where = sql`
       where true
+      ${query.tier ? sql`and d.tier = ${query.tier}` : sql``}
       ${query.source === 'nik' ? sql`and d.nik is not null` : query.source === 'webhook' ? sql`and d.nik is null` : sql``}
       ${
         search
@@ -731,33 +756,77 @@ export class AdminService {
     );
   }
 
-  public async listAllDonations() {
-    return this.sql<
-      {
-        id: string;
-        donor_id: string;
-        donor_external_id: string | null;
-        donor_nik: string | null;
-        donor_name: string | null;
-        donor_email: string | null;
-        webhook_event_id: string | null;
-        source: string;
-        external_donation_id: string;
-        amount: string;
-        currency: string;
-        status: string;
-        donated_at: Date | string;
-        created_at: Date | string;
-        updated_at: Date | string;
-      }[]
-    >`
-      select dn.id, dn.donor_id, d.external_id as donor_external_id, d.nik as donor_nik,
-             d.display_name as donor_name, d.email as donor_email, dn.webhook_event_id,
-             dn.source, dn.external_donation_id, dn.amount::text, dn.currency,
-             dn.status::text as status, dn.donated_at, dn.created_at, dn.updated_at
-      from donations dn
-      join donors d on d.id = dn.donor_id
-      order by dn.donated_at desc`;
+  public async listDonations(query: DonationListQuery) {
+    const sql = this.sql;
+    const search = query.search ? `%${query.search.replace(/[%_\\]/g, '\\$&')}%` : null;
+    const where = sql`
+      where true
+      ${query.status !== 'all' ? sql`and dn.status::text = ${query.status}` : sql``}
+      ${query.source === 'nik' ? sql`and d.nik is not null` : query.source === 'webhook' ? sql`and d.nik is null` : sql``}
+      ${
+        search
+          ? sql`and (dn.external_donation_id ilike ${search} or coalesce(d.display_name, '') ilike ${search}
+                 or coalesce(d.nik, '') ilike ${search} or coalesce(d.email, '') ilike ${search}
+                 or coalesce(d.external_id, '') ilike ${search} or dn.id::text = ${query.search ?? ''})`
+          : sql``
+      }`;
+    const offset = (query.page - 1) * query.pageSize;
+    const [rows, counts] = await Promise.all([
+      sql<
+        {
+          id: string;
+          donor_id: string;
+          donor_external_id: string | null;
+          donor_nik: string | null;
+          donor_name: string | null;
+          donor_email: string | null;
+          donor_tier: string | null;
+          webhook_event_id: string | null;
+          source: string;
+          external_donation_id: string;
+          amount: string;
+          currency: string;
+          status: string;
+          donated_at: Date | string;
+          created_at: Date | string;
+          updated_at: Date | string;
+        }[]
+      >`
+        select dn.id, dn.donor_id, d.external_id as donor_external_id, d.nik as donor_nik,
+               d.display_name as donor_name, d.email as donor_email, d.tier as donor_tier,
+               dn.webhook_event_id, dn.source, dn.external_donation_id, dn.amount::text,
+               dn.currency, dn.status::text as status, dn.donated_at, dn.created_at, dn.updated_at
+        from donations dn
+        join donors d on d.id = dn.donor_id
+        ${where}
+        order by dn.donated_at desc
+        limit ${query.pageSize} offset ${offset}`,
+      sql<{ total: number }[]>`
+        select count(*)::int as total from donations dn join donors d on d.id = dn.donor_id ${where}`,
+    ]);
+    return pageOf(
+      rows.map((row) => ({
+        id: row.id,
+        donorId: row.donor_id,
+        donorExternalId: row.donor_external_id,
+        donorNik: row.donor_nik,
+        donorName: row.donor_name,
+        donorEmail: row.donor_email,
+        donorTierCode: row.donor_tier,
+        webhookEventId: row.webhook_event_id,
+        source: row.source,
+        externalDonationId: row.external_donation_id,
+        amount: Number(row.amount),
+        currency: row.currency,
+        status: row.status,
+        donatedAt: iso(row.donated_at),
+        createdAt: iso(row.created_at),
+        updatedAt: iso(row.updated_at),
+      })),
+      counts[0]?.total ?? 0,
+      query.page,
+      query.pageSize,
+    );
   }
 
   // ------------------------------------------------------------------ audit
@@ -774,10 +843,18 @@ export class AdminService {
 
   public async listAudit(query: AuditQuery) {
     const sql = this.sql;
+    const search = query.search ? `%${query.search.replace(/[%_\\]/g, '\\$&')}%` : null;
     const where = sql`
       where true
       ${query.targetType ? sql`and target_type = ${query.targetType}` : sql``}
-      ${query.targetId ? sql`and target_id = ${query.targetId}` : sql``}`;
+      ${query.targetId ? sql`and target_id = ${query.targetId}` : sql``}
+      ${
+        search
+          ? sql`and (action ilike ${search} or target_type ilike ${search}
+                 or target_id ilike ${search} or coalesce(reason, '') ilike ${search}
+                 or coalesce(actor_ip, '') ilike ${search})`
+          : sql``
+      }`;
     const offset = (query.page - 1) * query.pageSize;
     const [rows, counts] = await Promise.all([
       sql<

@@ -61,9 +61,18 @@ export const fishUpdateSchema = z
     'Minimal satu field harus diubah',
   );
 
+export const fishBatchSchema = z
+  .object({
+    action: z.enum(['feed', 'activate', 'deactivate']),
+    fishIds: z.array(z.uuid()).min(1).max(100),
+    reason,
+  })
+  .strict();
+
 export const donorListQuerySchema = z.object({
   ...pageQuery,
   search: z.string().trim().max(100).optional(),
+  tier: tierCodeSchema.optional(),
   source: z.enum(['all', 'nik', 'webhook']).default('all'),
   sort: z.enum(['newest', 'donation_desc', 'points_desc', 'synced_desc']).default('newest'),
 });
@@ -96,10 +105,18 @@ export const inventoryUpdateSchema = z
     'Tidak ada perubahan inventory',
   );
 
+export const donationListQuerySchema = z.object({
+  ...pageQuery,
+  status: z.enum(['all', 'confirmed', 'refunded']).default('all'),
+  source: z.enum(['all', 'nik', 'webhook']).default('all'),
+  search: z.string().trim().max(100).optional(),
+});
+
 export const auditQuerySchema = z.object({
   ...pageQuery,
   targetType: z.enum(['fish', 'donor', 'inventory', 'export']).optional(),
   targetId: z.string().max(64).optional(),
+  search: z.string().trim().max(100).optional(),
 });
 
 export const resyncSchema = z.object({ reason }).strict();
@@ -117,8 +134,10 @@ export { nikSchema };
 export type FishListQuery = z.infer<typeof fishListQuerySchema>;
 export type FishCreateInput = z.infer<typeof fishCreateSchema>;
 export type FishUpdateInput = z.infer<typeof fishUpdateSchema>;
+export type FishBatchInput = z.infer<typeof fishBatchSchema>;
 export type DonorListQuery = z.infer<typeof donorListQuerySchema>;
 export type DonorUpdateInput = z.infer<typeof donorUpdateSchema>;
 export type InventoryUpdateInput = z.infer<typeof inventoryUpdateSchema>;
+export type DonationListQuery = z.infer<typeof donationListQuerySchema>;
 export type AuditQuery = z.infer<typeof auditQuerySchema>;
 export type WebhookListQuery = z.infer<typeof webhookListQuerySchema>;
