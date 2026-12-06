@@ -175,4 +175,36 @@ describe('Mock Endowment API', () => {
       await app.close();
     }
   });
+
+  it('sanitizes x-request-id and requires ticket auth for /mock/v1/* in production', async () => {
+    const prodApp = await createApp({
+      config: { ...config, nodeEnv: 'production' },
+      deliver: async () => ({ statusCode: 202, responseBody: null }),
+    });
+    try {
+      const badReqId = await prodApp.inject({
+        method: 'GET',
+        url: '/mock/v1/health',
+        headers: { 'x-request-id': 'bad\nrequest id' },
+      });
+      expect(badReqId.statusCode).toBe(200);
+      expect(badReqId.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+      expect(badReqId.headers['x-frame-options']).toBe('DENY');
+
+      expect((await prodApp.inject({ method: 'GET', url: '/mock/v1/donors' })).statusCode).toBe(
+        401,
+      );
+      expect(
+        (
+          await prodApp.inject({
+            method: 'GET',
+            url: '/mock/v1/donors',
+            headers: { 'x-api-key': config.endowmentApiTicket },
+          })
+        ).statusCode,
+      ).toBe(200);
+    } finally {
+      await prodApp.close();
+    }
+  });
 });

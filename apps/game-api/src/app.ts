@@ -77,6 +77,39 @@ const fishIdParamsSchema = z.object({ fishId: z.uuid() }).strict();
 const publicSlugParamsSchema = z.object({ publicSlug: z.string().trim().min(1).max(120) }).strict();
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
+class SlidingWindowLimiter {
+  private readonly buckets = new Map<string, { count: number; resetAt: number }>();
+
+  public constructor(
+    private readonly maxRequests: number,
+    private readonly windowMs: number,
+    private readonly maxKeys = 10_000,
+  ) {}
+
+  public isLimited(key: string, now = Date.now()): boolean {
+    const entry = this.buckets.get(key);
+    return Boolean(entry && entry.resetAt > now && entry.count >= this.maxRequests);
+  }
+
+  public hit(key: string, now = Date.now()): boolean {
+    const entry = this.buckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      if (this.buckets.size >= this.maxKeys) {
+        const oldest = this.buckets.keys().next().value;
+        if (oldest !== undefined) this.buckets.delete(oldest);
+      }
+      this.buckets.set(key, { count: 1, resetAt: now + this.windowMs });
+      return false;
+    }
+    entry.count += 1;
+    return entry.count > this.maxRequests;
+  }
+
+  public reset(key: string): void {
+    this.buckets.delete(key);
+  }
+}
+
 function rawBodyText(request: FastifyRequest): string {
   if (!request.rawBody) {
     throw new AppError(400, 'RAW_BODY_UNAVAILABLE', 'Raw webhook body tidak tersedia');
@@ -101,8 +134,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         'req.headers["x-admin-token"]',
       ],
     },
-    // Trust loopback and RFC-1918/ULA private Docker/reverse-proxy subnets so rate-limit & audit log see real client IPs.
-    trustProxy: ['127.0.0.1', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'],
+    trustProxy: options.config.trustProxy ?? ['127.0.0.1', '::1'],
     connectionTimeout: 10_000,
     keepAliveTimeout: 30_000,
     requestTimeout: 30_000,
@@ -117,10 +149,23 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.addContentTypeParser(
     'application/x-www-form-urlencoded',
     { parseAs: 'string' },
-    (_request, body, done) => done(null, body || {}),
+    (_request, body, done) => {
+      if (typeof body !== 'string' || body.length === 0) {
+        done(null, {});
+        return;
+      }
+      done(null, Object.fromEntries(new URLSearchParams(body)));
+    },
   );
 
-  const connection = options.store ? null : createDatabaseConnection(options.config.databaseUrl);
+  const nikLimiter = new SlidingWindowLimiter(10, 60_000);
+  const webhookFailureLimiter = new SlidingWindowLimiter(20, 60_000);
+
+  const connection = options.store
+    ? null
+    : createDatabaseConnection(options.config.databaseUrl, {
+        prepare: options.config.databasePreparedStatements,
+      });
   const store = options.store ?? new PostgresStore(connection!);
   const donorDirectory = new InstrumentedDonorDirectory(
     options.donorDirectory ??
@@ -190,19 +235,26 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       },
     },
   });
-  await app.register(scalarApiReference, {
-    routePrefix: '/docs',
-    configuration: {
-      pageTitle: 'Tel-U Endowment Aquarium API',
-      spec: { url: '/openapi.json' },
-    },
-  });
+  const docsEnabled = options.config.enableApiDocs ?? options.config.nodeEnv !== 'production';
+  if (docsEnabled) {
+    await app.register(scalarApiReference, {
+      routePrefix: '/docs',
+      configuration: {
+        pageTitle: 'Tel-U Endowment Aquarium API',
+        spec: { url: '/openapi.json' },
+      },
+    });
+  }
 
   app.addHook('onSend', async (request, reply) => {
     reply.header('x-request-id', request.id);
     reply.header('x-content-type-options', 'nosniff');
+    reply.header('x-frame-options', 'DENY');
     reply.header('referrer-policy', 'no-referrer');
     reply.header('x-permitted-cross-domain-policies', 'none');
+    if (options.config.nodeEnv === 'production') {
+      reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
+    }
   });
 
   app.setNotFoundHandler((request, reply) => {
@@ -249,7 +301,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       .send(errorEnvelope(request.id, 'INTERNAL_SERVER_ERROR', 'Terjadi kesalahan internal'));
   });
 
-  app.get('/openapi.json', async () => app.swagger());
+  if (docsEnabled) {
+    app.get('/openapi.json', async () => app.swagger());
+  }
 
   await registerDashboard(app, {
     store,
@@ -266,6 +320,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.get(
     '/api/v1/health',
     {
+      config: { rateLimit: false },
       schema: {
         tags: ['health'],
         response: {
@@ -371,6 +426,34 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     },
     async (request) => {
       const { nik } = parseInput(authNikInputSchema, request.body);
+      if (nikLimiter.hit(nik)) {
+        throw new AppError(429, 'RATE_LIMITED', 'Terlalu banyak percobaan login untuk NIK ini');
+      }
+      if (options.config.authNikAssertionSecret) {
+        const assertion = request.headers['x-endowment-assertion'];
+        const dotIndex = typeof assertion === 'string' ? assertion.indexOf('.') : -1;
+        const timestamp =
+          typeof assertion === 'string' && dotIndex > 0 ? assertion.slice(0, dotIndex) : '';
+        const signature =
+          typeof assertion === 'string' && dotIndex > 0 ? assertion.slice(dotIndex + 1) : '';
+        if (
+          !timestamp ||
+          !signature ||
+          !verifyWebhookSignature({
+            rawBody: nik,
+            timestamp,
+            signature,
+            secret: options.config.authNikAssertionSecret,
+            toleranceSeconds: options.config.webhookTimestampToleranceSeconds,
+          })
+        ) {
+          throw new AppError(
+            401,
+            'INVALID_ASSERTION',
+            'Assertion autentikasi Endowment tidak valid',
+          );
+        }
+      }
       const donor = await donorDirectory.findByNik(nik);
       const synced = await store.syncDonor(donor, new Date());
       const rawToken = generateAccessToken();
@@ -538,8 +621,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const query = parseInput(bigAquariumQuerySchema, request.query);
+      reply.header('cache-control', 'public, max-age=15, stale-while-revalidate=30');
       return successEnvelope(request.id, await store.getBigAquarium(query.limit, new Date()));
     },
   );
@@ -556,6 +640,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             ...errorExamples.authenticationRequired,
             ...errorExamples.invalidToken,
           ]),
+          403: documentedResponse(errorEnvelopeSchema, errorExamples.accessoryNotOwned),
           404: documentedResponse(errorEnvelopeSchema, errorExamples.fishNotFound),
           409: documentedResponse(errorEnvelopeSchema, [
             ...errorExamples.feedingCooldown,
@@ -592,6 +677,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             ...errorExamples.authenticationRequired,
             ...errorExamples.invalidToken,
           ]),
+          403: documentedResponse(errorEnvelopeSchema, errorExamples.accessoryNotOwned),
           404: documentedResponse(errorEnvelopeSchema, errorExamples.fishNotFound),
           409: documentedResponse(errorEnvelopeSchema, errorExamples.fishInactive),
         },
@@ -639,8 +725,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.post(
     '/webhooks/v1/endowment',
     {
-      // HMAC-authenticated server-to-server traffic: bursts (campaigns, replays) must not get 429s.
-      config: { rawBody: true, rateLimit: false },
+      // HMAC-authenticated server-to-server traffic: allow high bursts while capping unbounded floods.
+      config: { rawBody: true, rateLimit: { max: 600, timeWindow: '1 minute' } },
       schema: {
         tags: ['webhooks'],
         headers: {
@@ -670,6 +756,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       },
     },
     async (request, reply) => {
+      const ip = request.ip || 'unknown';
+      if (webhookFailureLimiter.isLimited(ip)) {
+        throw new AppError(429, 'RATE_LIMITED', 'Terlalu banyak percobaan webhook tidak valid');
+      }
       const rawBody = rawBodyText(request);
       const signature = request.headers['x-endowment-signature'];
       const eventIdHeader = request.headers['x-endowment-event-id'];
@@ -686,8 +776,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           toleranceSeconds: options.config.webhookTimestampToleranceSeconds,
         })
       ) {
+        webhookFailureLimiter.hit(ip);
         throw new AppError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Signature webhook tidak valid');
       }
+      webhookFailureLimiter.reset(ip);
 
       let parsedBody: unknown;
       try {

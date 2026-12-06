@@ -14,10 +14,19 @@ RUN npm run build --workspace=@telu/contracts
 FROM base AS build
 RUN npm run build
 
+FROM node:26.5.0-alpine AS prod-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY apps/dashboard/package.json apps/dashboard/package.json
+COPY apps/game-api/package.json apps/game-api/package.json
+COPY apps/mock-endowment-api/package.json apps/mock-endowment-api/package.json
+RUN npm ci --omit=dev
+
 FROM node:26.5.0-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=base /app/node_modules ./node_modules
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=base /app/packages/contracts ./packages/contracts
 COPY --from=build /app/apps/game-api/dist ./apps/game-api/dist
 COPY --from=build /app/apps/game-api/public ./apps/game-api/public

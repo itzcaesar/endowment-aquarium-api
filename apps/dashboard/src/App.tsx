@@ -8,7 +8,18 @@ import { DonorsTab } from './components/DonorsTab';
 import { FishCreatorDrawer, FishEditorDrawer } from './components/FishDrawers';
 import { FishTab } from './components/FishTab';
 import { OverviewTab } from './components/OverviewTab';
-import { Drawer, IosSwitch, NavIcon } from './components/UiPrimitives';
+import {
+  CloseIcon,
+  Drawer,
+  EyeIcon,
+  EyeOffIcon,
+  IosSwitch,
+  MenuIcon,
+  MoonIcon,
+  NavIcon,
+  RefreshIcon,
+  SunIcon,
+} from './components/UiPrimitives';
 import { WebhookDetailDrawer, WebhooksTab } from './components/WebhooksTab';
 import { STRINGS, timeFormat } from './i18n';
 import type {
@@ -31,6 +42,7 @@ const ACTOR_KEY = 'aquarium-admin-actor';
 const THEME_KEY = 'aquarium-theme';
 const LANG_KEY = 'aquarium-lang';
 const REFRESH_MS = 30_000;
+const TOAST_MS = 4_000;
 
 type DrawerState =
   | { kind: 'none' }
@@ -103,6 +115,8 @@ export function App() {
   const [gateTokenInput, setGateTokenInput] = useState('');
   const [gateActorInput, setGateActorInput] = useState(() => readSession(ACTOR_KEY) ?? '');
   const [gateError, setGateError] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
 
   const [lang, setLang] = useState<Lang>(() => (readPref(LANG_KEY) === 'id' ? 'id' : 'en'));
   const [theme, setTheme] = useState<Theme>(() => {
@@ -114,6 +128,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [overviewData, setOverviewData] = useState<DashboardStatsResponse | null>(null);
   const [exhibition, setExhibition] = useState<BigAquariumResponse | null>(null);
   const [catalog, setCatalog] = useState<AdminCatalog | null>(null);
@@ -150,6 +165,7 @@ export function App() {
     kind: 'good' | 'critical';
   } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const skipInitialStatsRef = useRef(false);
   const tokenRef = useRef(token);
   const actorRef = useRef(actor);
   tokenRef.current = token;
@@ -167,16 +183,37 @@ export function App() {
     writePref(LANG_KEY, lang);
   }, [lang]);
 
-  const showToast = useCallback((message: string, kind: 'good' | 'critical' = 'good') => {
-    setToastState({ message, kind });
-    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastState(null), 4000);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
   }, []);
+
+  const scheduleToastDismiss = useCallback(() => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastState(null), TOAST_MS);
+  }, []);
+
+  const pauseToastDismiss = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const showToast = useCallback(
+    (message: string, kind: 'good' | 'critical' = 'good') => {
+      setToastState({ message, kind });
+      scheduleToastDismiss();
+    },
+    [scheduleToastDismiss],
+  );
 
   const handleUnauthorized = useCallback((message?: string) => {
     setToken(null);
     writeSession(TOKEN_KEY, null);
     setDrawer({ kind: 'none' });
+    setSidebarOpen(false);
     setGateError(message ?? 'Your admin session expired. Enter the token again.');
   }, []);
 
@@ -203,6 +240,7 @@ export function App() {
 
   const loadStats = useCallback(async () => {
     if (!tokenRef.current) return;
+    setRefreshing(true);
     try {
       const res = await fetch('/api/v1/admin/stats', {
         headers: { 'x-admin-token': tokenRef.current, accept: 'application/json' },
@@ -232,6 +270,8 @@ export function App() {
       void loadExhibition();
     } catch {
       setBannerError('Cannot reach the Game API. Retrying automatically.');
+    } finally {
+      setRefreshing(false);
     }
   }, [handleUnauthorized, loadExhibition]);
 
@@ -249,9 +289,14 @@ export function App() {
 
   useEffect(() => {
     if (!token) return;
-    void loadStats();
+    if (skipInitialStatsRef.current) {
+      skipInitialStatsRef.current = false;
+      void loadExhibition();
+    } else {
+      void loadStats();
+    }
     void ensureCatalog();
-  }, [token, loadStats, ensureCatalog]);
+  }, [token, loadStats, loadExhibition, ensureCatalog]);
 
   useEffect(() => {
     if (!token || !autoRefresh || activeTab !== 'overview') return;
@@ -268,6 +313,15 @@ export function App() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+
+  useEffect(() => {
+    if (!sidebarOpen || drawer.kind !== 'none') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sidebarOpen, drawer.kind]);
 
   const switchTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -356,21 +410,53 @@ export function App() {
     [ensureCatalog],
   );
 
-  function handleSignIn(e: FormEvent) {
+  async function handleSignIn(e: FormEvent) {
     e.preventDefault();
     const nextToken = gateTokenInput.trim();
     const nextActor = gateActorInput.trim().slice(0, 32);
-    setGateTokenInput('');
-    writeSession(TOKEN_KEY, nextToken);
-    writeSession(ACTOR_KEY, nextActor);
-    setActor(nextActor);
-    setToken(nextToken);
+    if (!nextToken) return;
+
+    setSigningIn(true);
+    setGateError('');
+    try {
+      const res = await fetch('/api/v1/admin/stats', {
+        headers: { 'x-admin-token': nextToken, accept: 'application/json' },
+        cache: 'no-store',
+      });
+      const body = (await res.json().catch(() => null)) as {
+        data?: DashboardStatsResponse;
+        error?: { message?: string };
+      } | null;
+
+      if (res.status === 401) {
+        setGateError('That admin token was rejected.');
+        return;
+      }
+      if (!res.ok || !body?.data) {
+        setGateError(body?.error?.message ?? `Sign-in failed (${res.status})`);
+        return;
+      }
+
+      setGateTokenInput('');
+      setShowToken(false);
+      skipInitialStatsRef.current = true;
+      setOverviewData(body.data);
+      writeSession(TOKEN_KEY, nextToken);
+      writeSession(ACTOR_KEY, nextActor);
+      setActor(nextActor);
+      setToken(nextToken);
+    } catch {
+      setGateError('Cannot reach the Game API. Check that the server is running.');
+    } finally {
+      setSigningIn(false);
+    }
   }
 
   function handleSignOut() {
     setToken(null);
     setOverviewData(null);
     setDrawer({ kind: 'none' });
+    setSidebarOpen(false);
     writeSession(TOKEN_KEY, null);
   }
 
@@ -390,23 +476,26 @@ export function App() {
 
   const drawerTitle =
     drawer.kind === 'fish-edit'
-      ? 'Fish Inspector'
+      ? t('drawerFishEdit')
       : drawer.kind === 'fish-new'
-        ? 'New Fish'
+        ? t('drawerFishNew')
         : drawer.kind === 'donor-detail'
-          ? 'Donor Inspector'
+          ? t('drawerDonorDetail')
           : drawer.kind === 'sync-nik'
-            ? 'Sync Donor by NIK'
+            ? t('drawerSyncNik')
             : drawer.kind === 'webhook-detail'
-              ? 'Webhook Payload Inspector'
+              ? t('drawerWebhookDetail')
               : drawer.kind === 'audit-detail'
-                ? 'Audit Entry Inspector'
+                ? t('drawerAuditDetail')
                 : '';
+
+  const syncTone = bannerError ? 'is-error' : autoRefresh ? 'is-live' : 'is-paused';
+  const trimmedTokenLength = gateTokenInput.trim().length;
 
   if (!token) {
     return (
       <div className="gate-shell">
-        <form className="gate-card" onSubmit={handleSignIn}>
+        <form className="gate-card" onSubmit={(e) => void handleSignIn(e)}>
           <div className="gate-header">
             <img src="/dashboard/icon.svg" alt="" className="brand-mark" width={44} height={44} />
             <h1>{t('gateTitle')}</h1>
@@ -414,16 +503,34 @@ export function App() {
           </div>
           <div className="field">
             <label htmlFor="gate-token">{t('adminTokenLabel')}</label>
-            <input
-              id="gate-token"
-              type="password"
-              autoComplete="off"
-              required
-              minLength={32}
-              placeholder="64-character token"
-              value={gateTokenInput}
-              onChange={(e) => setGateTokenInput(e.target.value)}
-            />
+            <div className="token-input-wrap">
+              <input
+                id="gate-token"
+                type={showToken ? 'text' : 'password'}
+                autoComplete="off"
+                required
+                minLength={32}
+                placeholder="64-character token"
+                value={gateTokenInput}
+                disabled={signingIn}
+                onChange={(e) => {
+                  setGateTokenInput(e.target.value);
+                  if (gateError) setGateError('');
+                }}
+              />
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={showToken ? t('hideToken') : t('showToken')}
+                aria-pressed={showToken}
+                onClick={() => setShowToken((v) => !v)}
+              >
+                {showToken ? <EyeOffIcon /> : <EyeIcon />}
+              </button>
+            </div>
+            <p className="hint mono">
+              {trimmedTokenLength} {t('tokenHint')}
+            </p>
           </div>
           <div className="field">
             <label htmlFor="gate-actor">{t('operatorNameLabel')}</label>
@@ -434,6 +541,7 @@ export function App() {
               maxLength={32}
               placeholder="e.g. Caesar"
               value={gateActorInput}
+              disabled={signingIn}
               onChange={(e) => setGateActorInput(e.target.value)}
             />
             <p className="hint">{t('operatorNameHint')}</p>
@@ -443,7 +551,9 @@ export function App() {
               {gateError}
             </p>
           )}
-          <button type="submit">{t('openDashboard')}</button>
+          <button type="submit" disabled={signingIn}>
+            {signingIn ? t('verifying') : t('openDashboard')}
+          </button>
           <div className="gate-top-actions">
             <div className="segmented" role="group" aria-label="Language">
               <button
@@ -468,7 +578,8 @@ export function App() {
               className="secondary small"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
             >
-              {theme === 'dark' ? t('themeLight') : t('themeDark')}
+              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+              <span>{theme === 'dark' ? t('themeLight') : t('themeDark')}</span>
             </button>
           </div>
         </form>
@@ -478,24 +589,42 @@ export function App() {
 
   return (
     <div className="shell">
+      <a href="#main-content" className="skip-link">
+        {t('skipToContent')}
+      </a>
+
       <div
         className={`sidebar-backdrop ${sidebarOpen ? 'is-open' : ''}`}
+        aria-hidden="true"
         onClick={() => setSidebarOpen(false)}
       />
 
-      <aside className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} aria-label="Sidebar">
+      <aside
+        id="app-sidebar"
+        className={`sidebar ${sidebarOpen ? 'is-open' : ''}`}
+        aria-label="Sidebar"
+      >
         <div className="sidebar-brand">
           <img src="/dashboard/icon.svg" alt="" className="brand-mark" width={34} height={34} />
-          <div>
+          <div className="brand-meta">
             <div className="brand-title">{t('brandTitle')}</div>
             <div className="brand-sub">Aquarium Ops</div>
           </div>
+          <button
+            type="button"
+            className="secondary small sidebar-close-btn"
+            aria-label={t('closeNav')}
+            onClick={() => setSidebarOpen(false)}
+          >
+            <CloseIcon />
+          </button>
         </div>
 
         {overviewData && (
           <div className={`env-pill ${isMock ? 'is-mock' : 'is-prod'}`}>
             <span
               className="dot"
+              aria-hidden="true"
               style={{ background: isMock ? 'var(--amber-bright)' : 'var(--green-bright)' }}
             />
             <span>{isMock ? t('mockEnv') : t('prodEnv')}</span>
@@ -545,7 +674,8 @@ export function App() {
               className="secondary small"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
             >
-              {theme === 'dark' ? t('themeLight') : t('themeDark')}
+              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+              <span>{theme === 'dark' ? t('themeLight') : t('themeDark')}</span>
             </button>
           </div>
 
@@ -560,8 +690,8 @@ export function App() {
 
           <div className="operator-card">
             <div className="operator-info">
-              <div className="operator-name">{actor || 'Admin Session'}</div>
-              <div className="operator-role">Authenticated</div>
+              <div className="operator-name">{actor || t('adminSession')}</div>
+              <div className="operator-role">{t('authenticated')}</div>
             </div>
             <button type="button" className="ghost small" onClick={handleSignOut}>
               {t('signOut')}
@@ -576,19 +706,25 @@ export function App() {
             <button
               type="button"
               className="secondary small mobile-menu-btn"
-              aria-label="Open navigation"
+              aria-label={t('menu')}
+              aria-expanded={sidebarOpen}
+              aria-controls="app-sidebar"
               onClick={() => setSidebarOpen(true)}
             >
-              Menu
+              <MenuIcon />
+              <span>{t('menu')}</span>
             </button>
             <h1 className="toolbar-title">{activeTitle}</h1>
           </div>
 
           <div className="toolbar-actions">
-            <span className="sync-stamp" aria-live="polite">
-              {overviewData
-                ? `${t('updated')} ${timeFormat.format(new Date(overviewData.generatedAt))}`
-                : 'Loading…'}
+            <span className="sync-status" aria-live="polite">
+              <span className={`sync-dot ${syncTone}`} aria-hidden="true" />
+              <span className="sync-stamp">
+                {overviewData
+                  ? `${t('updated')} ${timeFormat.format(new Date(overviewData.generatedAt))}`
+                  : t('loading')}
+              </span>
             </span>
             {activeTab === 'overview' && (
               <IosSwitch checked={autoRefresh} label={t('autoRefresh')} onChange={setAutoRefresh} />
@@ -596,21 +732,33 @@ export function App() {
             <button
               type="button"
               className="secondary small"
+              aria-busy={refreshing}
               onClick={() => {
                 void loadStats();
                 setRefreshSignal((s) => s + 1);
               }}
             >
-              {t('refresh')}
+              <RefreshIcon className={refreshing ? 'is-spinning' : undefined} />
+              <span>{t('refresh')}</span>
             </button>
           </div>
         </header>
 
-        <main className="content">
+        <main id="main-content" className="content" tabIndex={-1}>
           {bannerError && (
-            <p className="banner" role="alert">
-              {bannerError}
-            </p>
+            <div className="banner" role="alert">
+              <span>{bannerError}</span>
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => {
+                  void loadStats();
+                  setRefreshSignal((s) => s + 1);
+                }}
+              >
+                {t('retry')}
+              </button>
+            </div>
           )}
 
           {activeTab === 'overview' && (
@@ -763,9 +911,25 @@ export function App() {
       </Drawer>
 
       {toastState && (
-        <div className="toast" role="status" aria-live="polite">
+        <div
+          className="toast"
+          role={toastState.kind === 'critical' ? 'alert' : 'status'}
+          aria-live={toastState.kind === 'critical' ? 'assertive' : 'polite'}
+          onMouseEnter={pauseToastDismiss}
+          onMouseLeave={scheduleToastDismiss}
+          onFocus={pauseToastDismiss}
+          onBlur={scheduleToastDismiss}
+        >
           <span className={`toast-mark ${toastState.kind}`} aria-hidden="true" />
           <span>{toastState.message}</span>
+          <button
+            type="button"
+            className="toast-close"
+            aria-label={t('close')}
+            onClick={() => setToastState(null)}
+          >
+            <CloseIcon />
+          </button>
         </div>
       )}
     </div>

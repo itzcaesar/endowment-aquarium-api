@@ -15,6 +15,7 @@ import type {
 import {
   accessoryCodeSchema,
   colorCodeSchema,
+  resolveAccessoryCost,
   tierCodeSchema,
   type TierCode,
 } from '@telu/contracts';
@@ -36,6 +37,8 @@ import type {
   WebhookProcessingResult,
 } from './types.js';
 import { hourlyBuckets } from '../modules/dashboard/hourly-buckets.js';
+
+const MAX_POINTS = 2_147_483_647;
 
 interface MemoryDonor {
   id: string;
@@ -87,6 +90,14 @@ interface MemoryEvent {
   eventType: string;
   payload: Record<string, unknown>;
   createdAt: Date;
+}
+
+function safeInt(value: bigint): number {
+  const numeric = Number(value);
+  if (!Number.isSafeInteger(numeric)) {
+    throw new AppError(500, 'NUMBER_OVERFLOW', 'Angka tidak dapat diserialisasi dengan aman');
+  }
+  return numeric;
 }
 
 export class MemoryStore implements AppStore {
@@ -170,13 +181,12 @@ export class MemoryStore implements AppStore {
   public async processWebhook(event: EndowmentWebhook): Promise<WebhookProcessingResult> {
     if (this.webhooks.has(event.eventId)) return { duplicate: true };
     this.webhooks.set(event.eventId, new Date());
+    const tiers = tierSeed.map((item) => ({ ...item }));
+
     if (event.eventType === 'donation.confirmed') {
       const donationKey = event.data.donationId;
       if (this.donations.has(donationKey)) return { duplicate: true };
-      const tier = resolveTier(
-        BigInt(event.data.amount),
-        tierSeed.map((item) => ({ ...item })),
-      );
+      const tier = resolveTier(BigInt(event.data.amount), tiers);
       if (!tier)
         throw new AppError(422, 'NO_MATCHING_TIER', 'Nominal donasi tidak memiliki tier ikan');
       const species = speciesSeed.find((item) => item.defaultTierCode === tier.code);
@@ -198,12 +208,22 @@ export class MemoryStore implements AppStore {
         };
         this.donors.set(donor.id, donor);
       } else {
-        Object.assign(donor, {
-          displayName: event.data.donor.name,
-          email: event.data.donor.email,
-          showNamePublicly: event.data.donor.showName,
-        });
+        if (!donor.displayName && event.data.donor.name) donor.displayName = event.data.donor.name;
+        if (!donor.email && event.data.donor.email) donor.email = event.data.donor.email;
       }
+
+      donor.totalDonation += BigInt(event.data.amount);
+      donor.tierCode = resolveTier(donor.totalDonation, tiers)?.code ?? null;
+
+      const inv = this.inventories.get(donor.id) ?? { points: 0, ownedAccessories: [] };
+      const earned = Math.min(MAX_POINTS, Math.floor(safeInt(donor.totalDonation) / 10_000));
+      const granted = inv.granted ?? 0;
+      if (earned > granted) {
+        inv.points = Math.min(MAX_POINTS, inv.points + (earned - granted));
+        inv.granted = earned;
+      }
+      this.inventories.set(donor.id, inv);
+
       let aquarium = this.aquariums.get(donor.id);
       if (!aquarium) {
         aquarium = {
@@ -247,6 +267,14 @@ export class MemoryStore implements AppStore {
     if (!donation) throw new AppError(404, 'DONATION_NOT_FOUND', 'Donasi tidak ditemukan');
     if (donation.status === 'refunded') return { duplicate: true };
     donation.status = 'refunded';
+
+    const donor = this.donors.get(donation.donorId);
+    if (donor) {
+      donor.totalDonation =
+        donor.totalDonation > donation.amount ? donor.totalDonation - donation.amount : 0n;
+      donor.tierCode = resolveTier(donor.totalDonation, tiers)?.code ?? null;
+    }
+
     const fish = [...this.fish.values()].find((item) => item.donationId === donation.id);
     if (fish?.isActive) {
       fish.isActive = false;
@@ -393,7 +421,7 @@ export class MemoryStore implements AppStore {
         nik: input.nik,
         displayName: input.name,
         email: null,
-        showNamePublicly: true,
+        showNamePublicly: false,
         totalDonation: BigInt(input.totalDonation),
         tierCode: tier?.code ?? null,
         lastSyncedAt: now,
@@ -414,10 +442,10 @@ export class MemoryStore implements AppStore {
 
     // Mirrors PostgresStore.syncDonor: add only newly earned points; manage only sync fish.
     const inventory = this.inventories.get(donor.id) ?? { points: 0, ownedAccessories: [] };
-    const earned = Math.min(2_147_483_647, Math.floor(input.totalDonation / 10_000));
+    const earned = Math.min(MAX_POINTS, Math.floor(input.totalDonation / 10_000));
     const granted = inventory.granted ?? 0;
     if (earned > granted) {
-      inventory.points = Math.min(2_147_483_647, inventory.points + (earned - granted));
+      inventory.points = Math.min(MAX_POINTS, inventory.points + (earned - granted));
       inventory.granted = earned;
     }
     this.inventories.set(donor.id, inventory);
@@ -511,7 +539,7 @@ export class MemoryStore implements AppStore {
         last24h: webhookTimes.filter((time) => time.getTime() >= dayAgo).length,
       },
       inventoryPoints: [...this.inventories.values()].reduce((sum, item) => sum + item.points, 0),
-      totalDonationIdr: donors.reduce((sum, item) => sum + Number(item.totalDonation), 0),
+      totalDonationIdr: donors.reduce((sum, item) => sum + safeInt(item.totalDonation), 0),
       hourlyEvents: hourlyBuckets(
         now,
         this.events.map((event) => event.createdAt),
@@ -536,55 +564,43 @@ export class MemoryStore implements AppStore {
   }
 
   public async updateInventory(donorId: string, input: InventoryUpdateInput): Promise<Inventory> {
+    if (!Number.isInteger(input.pointsDelta) || input.pointsDelta >= 0) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'pointsDelta harus bernilai negatif');
+    }
     const current = this.inventories.get(donorId) ?? { points: 0, ownedAccessories: [] };
-    const nextPoints =
-      input.points !== undefined
-        ? input.points
-        : input.pointsDelta !== undefined
-          ? current.points + input.pointsDelta
-          : current.points;
+    const nextPoints = current.points + input.pointsDelta;
     if (nextPoints < 0) {
       throw new AppError(409, 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
         currentPoints: current.points,
         requestedDelta: input.pointsDelta,
       });
     }
-    if (nextPoints > 2_147_483_647) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Jumlah poin melebihi batas maksimum');
-    }
-    const nextOwned =
-      input.ownedAccessories !== undefined
-        ? [...new Set(input.ownedAccessories)]
-        : input.addAccessories !== undefined
-          ? [...new Set([...current.ownedAccessories, ...input.addAccessories])]
-          : [...current.ownedAccessories];
-    const updated = { points: nextPoints, ownedAccessories: nextOwned };
-    this.inventories.set(donorId, updated);
-    return { points: updated.points, ownedAccessories: [...updated.ownedAccessories] };
+    current.points = nextPoints;
+    this.inventories.set(donorId, current);
+    return { points: current.points, ownedAccessories: [...current.ownedAccessories] };
   }
 
   public async purchaseAccessory(
     donorId: string,
     input: InventoryPurchaseInput,
   ): Promise<Inventory> {
+    const cost = resolveAccessoryCost(input.accessoryCode, input.cost);
     const current = this.inventories.get(donorId) ?? { points: 0, ownedAccessories: [] };
     if (current.ownedAccessories.includes(input.accessoryCode)) {
       throw new AppError(409, 'ACCESSORY_ALREADY_OWNED', 'Aksesoris sudah dimiliki', {
         accessoryCode: input.accessoryCode,
       });
     }
-    if (current.points < input.cost) {
+    if (current.points < cost) {
       throw new AppError(409, 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
         currentPoints: current.points,
-        requiredPoints: input.cost,
+        requiredPoints: cost,
       });
     }
-    const updated = {
-      points: current.points - input.cost,
-      ownedAccessories: [...current.ownedAccessories, input.accessoryCode],
-    };
-    this.inventories.set(donorId, updated);
-    return { points: updated.points, ownedAccessories: [...updated.ownedAccessories] };
+    current.points -= cost;
+    current.ownedAccessories = [...current.ownedAccessories, input.accessoryCode];
+    this.inventories.set(donorId, current);
+    return { points: current.points, ownedAccessories: [...current.ownedAccessories] };
   }
 
   public async feedFish(donorId: string, fishId: string, now: Date): Promise<FeedFishResult> {
@@ -620,6 +636,14 @@ export class MemoryStore implements AppStore {
     if (!fish || this.aquariumById(fish.aquariumId).donorId !== donorId)
       throw new AppError(404, 'FISH_NOT_FOUND', 'Fish tidak ditemukan');
     if (!fish.isActive) throw new AppError(409, 'FISH_INACTIVE', 'Fish sudah tidak aktif');
+    if (appearance.accessoryCode !== 'NONE') {
+      const inv = this.inventories.get(donorId);
+      if (!inv || !inv.ownedAccessories.includes(appearance.accessoryCode)) {
+        throw new AppError(403, 'ACCESSORY_NOT_OWNED', 'Aksesoris belum dimiliki', {
+          accessoryCode: appearance.accessoryCode,
+        });
+      }
+    }
     fish.colorCode = appearance.colorCode;
     fish.accessoryCode = appearance.accessoryCode;
     this.addEvent(fish.aquariumId, fish.id, 'fish.customized', { ...appearance });

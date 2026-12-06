@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildQuery, type AdminClient } from '../api';
 import { dateTimeFormat, describeChanges, relativeTime } from '../i18n';
 import type { AuditEntry, Paginated } from '../types';
-import { CopyButton, Pagination } from './UiPrimitives';
+import { CopyButton, Pagination, SearchIcon, TableSkeleton, useSlashFocus } from './UiPrimitives';
 
 export function AuditDetailDrawer({
   entry,
@@ -104,6 +104,9 @@ export function AuditTab({
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const reqSeqRef = useRef(0);
+
+  useSlashFocus(searchRef);
 
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -115,22 +118,8 @@ export function AuditTab({
     return () => clearTimeout(handle);
   }, [searchInput, search]);
 
-  useEffect(() => {
-    const onSlash = (e: KeyboardEvent) => {
-      if (
-        e.key === '/' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
-        e.preventDefault();
-        searchRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onSlash);
-    return () => window.removeEventListener('keydown', onSlash);
-  }, []);
-
   const fetchAudit = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -138,19 +127,23 @@ export function AuditTab({
         'GET',
         `/audit${buildQuery({ page, pageSize: 25, targetType, search })}`,
       );
+      if (seq !== reqSeqRef.current) return;
       setData(res);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       if ((err as { code?: string }).code !== 'UNAUTHORIZED') {
         setError(err instanceof Error ? err.message : 'Failed to load audit log');
       }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }, [client, page, targetType, search]);
 
   useEffect(() => {
     void fetchAudit();
   }, [fetchAudit, refreshSignal]);
+
+  const activeFilterCount = (targetType !== '' ? 1 : 0) + (search !== '' ? 1 : 0);
 
   return (
     <div className="card">
@@ -183,14 +176,20 @@ export function AuditTab({
       </header>
 
       <div className="filters">
-        <input
-          ref={searchRef}
-          type="search"
-          aria-label="Search audit log"
-          placeholder="Search action, target ID, actor, or reason (press /)"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-        />
+        <div className="search-field">
+          <SearchIcon className="search-icon" />
+          <input
+            ref={searchRef}
+            type="search"
+            aria-label="Search audit log"
+            placeholder="Search action, target ID, actor, or reason"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+          <kbd className="kbd" aria-hidden="true">
+            /
+          </kbd>
+        </div>
         <div className="segmented" role="group" aria-label="Target type">
           {(
             [
@@ -215,7 +214,7 @@ export function AuditTab({
             </button>
           ))}
         </div>
-        {(targetType !== '' || search !== '') && (
+        {activeFilterCount > 0 && (
           <button
             type="button"
             className="ghost small"
@@ -226,16 +225,22 @@ export function AuditTab({
               setSearch('');
             }}
           >
-            Reset
+            Reset ({activeFilterCount})
           </button>
         )}
       </div>
 
-      <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite">
+      <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite" aria-busy={loading}>
+        {loading && data && <div className="table-progress" aria-hidden="true" />}
         {error ? (
-          <p className="error">{error}</p>
+          <div className="error-state" role="alert">
+            <p className="error">{error}</p>
+            <button type="button" className="secondary small" onClick={() => void fetchAudit()}>
+              Retry
+            </button>
+          </div>
         ) : !data ? (
-          <p className="empty">Loading audit log…</p>
+          <TableSkeleton columns={6} rows={6} />
         ) : (
           <>
             <div className="table-wrap">
@@ -263,9 +268,16 @@ export function AuditTab({
                         key={entry.id}
                         className="clickable"
                         tabIndex={0}
-                        onClick={() => onOpenAudit(entry)}
+                        onClick={() => {
+                          if (window.getSelection()?.toString().trim()) return;
+                          onOpenAudit(entry);
+                        }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') onOpenAudit(entry);
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onOpenAudit(entry);
+                          }
                         }}
                       >
                         <td title={dateTimeFormat.format(new Date(entry.createdAt))}>

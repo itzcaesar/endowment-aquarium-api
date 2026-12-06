@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import type { AdminClient } from '../api';
 import {
@@ -13,6 +13,7 @@ import {
   ActivePill,
   ConfirmButton,
   CopyButton,
+  DrawerSkeleton,
   HungerMeter,
   IosSwitch,
   TierTag,
@@ -31,6 +32,8 @@ export function SyncNikDrawer({
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const digitCount = nik.replace(/\D/g, '').length;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -58,7 +61,7 @@ export function SyncNikDrawer({
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit}>
+    <form className="form" onSubmit={(e) => void handleSubmit(e)}>
       <p className="muted">
         Queries the Endowment API for this NIK, caches or updates the donor, adjusts their tier fish
         and points, then opens their profile.
@@ -74,8 +77,12 @@ export function SyncNikDrawer({
           placeholder="3273011508720001"
           required
           value={nik}
-          onChange={(e) => setNik(e.target.value)}
+          onChange={(e) => {
+            setNik(e.target.value.replace(/\D/g, '').slice(0, 16));
+            if (error) setError('');
+          }}
         />
+        <p className="hint mono">{digitCount}/16 digits</p>
       </div>
       <div className="field">
         <label htmlFor="sync-nik-reason">Reason</label>
@@ -143,11 +150,14 @@ export function DonorDetailDrawer({
   const [invReason, setInvReason] = useState('');
   const [invSaving, setInvSaving] = useState(false);
   const [invError, setInvError] = useState('');
+  const reqSeqRef = useRef(0);
 
-  async function loadDonor() {
+  const loadDonor = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoadError(null);
     try {
       const detail = await client.request<AdminDonorDetail>('GET', `/donors/${donorId}`);
+      if (seq !== reqSeqRef.current) return;
       setDonor(detail);
       setDisplayName(detail.name ?? '');
       setShowPublicly(detail.showNamePublicly);
@@ -155,16 +165,30 @@ export function DonorDetailDrawer({
       setCheckedAccs(detail.inventory.ownedAccessories);
       setExtraCodes([]);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       setLoadError(err instanceof Error ? err.message : 'Failed to load donor');
     }
-  }
+  }, [client, donorId]);
 
   useEffect(() => {
+    setDonor(null);
+    setProfileError('');
+    setInvError('');
+    setResyncError('');
     void loadDonor();
-  }, [donorId]);
+  }, [loadDonor]);
 
-  if (loadError) return <p className="error">{loadError}</p>;
-  if (!donor) return <p className="empty">Loading donor…</p>;
+  if (loadError) {
+    return (
+      <div className="error-state" role="alert">
+        <p className="error">{loadError}</p>
+        <button type="button" className="secondary small" onClick={() => void loadDonor()}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (!donor) return <DrawerSkeleton />;
 
   const presetOwnable = catalog.accessoryCodes.filter((c) => c !== 'NONE');
   const allAccessories = [
@@ -213,6 +237,10 @@ export function DonorDetailDrawer({
     e.preventDefault();
     if (!donor) return;
     setInvError('');
+    if (previewPoints < 0) {
+      setInvError('Point balance cannot drop below zero.');
+      return;
+    }
 
     let nextChecked = checkedAccs;
     const pendingCustom = customAccInput.trim();
@@ -317,7 +345,7 @@ export function DonorDetailDrawer({
         )}
       </section>
 
-      <form className="form section" onSubmit={handleProfileSave}>
+      <form className="form section" onSubmit={(e) => void handleProfileSave(e)}>
         <h3>Profile</h3>
         <div className="field">
           <label htmlFor="donor-display-name">Display name</label>
@@ -361,7 +389,7 @@ export function DonorDetailDrawer({
         </div>
       </form>
 
-      <form className="form section" onSubmit={handleInventorySave}>
+      <form className="form section" onSubmit={(e) => void handleInventorySave(e)}>
         <h3>Inventory</h3>
         <div className="mini-stats">
           <div>
@@ -386,7 +414,7 @@ export function DonorDetailDrawer({
           />
           <p className="hint">Negative values deduct points. Balance cannot drop below zero.</p>
         </div>
-        <output className="muted">
+        <output className={previewPoints < 0 ? 'error' : 'muted'}>
           New balance: {numberFormat.format(previewPoints)}
           {previewPoints < 0 ? ' (not allowed)' : ''}
         </output>
@@ -412,6 +440,7 @@ export function DonorDetailDrawer({
             type="text"
             className="mono"
             maxLength={50}
+            aria-label="Custom accessory code"
             placeholder="Grant custom code, e.g. PIRATE_HAT"
             value={customAccInput}
             onChange={(e) => setCustomAccInput(e.target.value)}
@@ -438,7 +467,7 @@ export function DonorDetailDrawer({
           </p>
         )}
         <div className="actions">
-          <button type="submit" disabled={invSaving}>
+          <button type="submit" disabled={invSaving || previewPoints < 0}>
             {invSaving ? 'Saving…' : 'Save inventory'}
           </button>
         </div>
@@ -485,9 +514,16 @@ export function DonorDetailDrawer({
                     key={fish.id}
                     className="clickable"
                     tabIndex={0}
-                    onClick={() => onOpenFish(fish.id)}
+                    onClick={() => {
+                      if (window.getSelection()?.toString().trim()) return;
+                      onOpenFish(fish.id);
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') onOpenFish(fish.id);
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenFish(fish.id);
+                      }
                     }}
                   >
                     <td>{fish.displayName ?? fish.species.name}</td>

@@ -36,6 +36,13 @@
       "when": 1795181250789,
       "tag": "0004_sync_ownership",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796380800000,
+      "tag": "0005_perf_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { buildQuery, type AdminClient } from '../api';
 import { TIER_LABELS, dateTimeFormat, describeChanges, relativeTime } from '../i18n';
@@ -9,6 +9,7 @@ import {
   ColorPickerControl,
   ConfirmButton,
   CopyButton,
+  DrawerSkeleton,
   TierTag,
 } from './UiPrimitives';
 
@@ -40,14 +41,17 @@ export function FishEditorDrawer({
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const reqSeqRef = useRef(0);
 
-  async function loadFish() {
+  const loadFish = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoadError(null);
     try {
       const [detail, hist] = await Promise.all([
         client.request<AdminFish>('GET', `/fish/${fishId}`),
         client.request<{ items: FishHistoryItem[] }>('GET', `/fish/${fishId}/history`),
       ]);
+      if (seq !== reqSeqRef.current) return;
       setFish(detail);
       setHistory(hist.items);
       setDisplayName(detail.displayName ?? '');
@@ -57,16 +61,29 @@ export function FishEditorDrawer({
       setAccessoryCode(detail.accessoryCode);
       setHunger(detail.hunger);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       setLoadError(err instanceof Error ? err.message : 'Failed to load fish');
     }
-  }
+  }, [client, fishId]);
 
   useEffect(() => {
+    setFish(null);
+    setHistory(null);
+    setFormError('');
     void loadFish();
-  }, [fishId]);
+  }, [loadFish]);
 
-  if (loadError) return <p className="error">{loadError}</p>;
-  if (!fish) return <p className="empty">Loading fish…</p>;
+  if (loadError) {
+    return (
+      <div className="error-state" role="alert">
+        <p className="error">{loadError}</p>
+        <button type="button" className="secondary small" onClick={() => void loadFish()}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (!fish) return <DrawerSkeleton />;
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
@@ -130,7 +147,7 @@ export function FishEditorDrawer({
 
   return (
     <div>
-      <form className="form" onSubmit={handleSave}>
+      <form className="form" onSubmit={(e) => void handleSave(e)}>
         <div className="summary">
           <ActivePill active={fish.isActive} />
           <TierTag code={fish.tierCode} />
@@ -203,12 +220,13 @@ export function FishEditorDrawer({
 
         <div className="two-col">
           <div className="field">
-            <label>Color</label>
-            <ColorPickerControl value={colorCode} onChange={setColorCode} />
+            <label htmlFor="edit-fish-color">Color</label>
+            <ColorPickerControl id="edit-fish-color" value={colorCode} onChange={setColorCode} />
           </div>
           <div className="field">
-            <label>Accessory</label>
+            <label htmlFor="edit-fish-accessory">Accessory</label>
             <AccessoryControl
+              id="edit-fish-accessory"
               value={accessoryCode}
               presets={catalog.accessoryCodes}
               onChange={setAccessoryCode}
@@ -261,7 +279,7 @@ export function FishEditorDrawer({
             type="button"
             className="ghost primary"
             disabled={saving || !fish.isActive || fish.hunger === 100}
-            onClick={handleQuickFeed}
+            onClick={() => void handleQuickFeed()}
           >
             Feed now (100%)
           </button>
@@ -354,18 +372,22 @@ export function FishCreatorDrawer({
       setDonorResults([]);
       return;
     }
+    let cancelled = false;
     const handle = setTimeout(async () => {
       try {
         const res = await client.request<Paginated<AdminDonor>>(
           'GET',
           `/donors${buildQuery({ search: term, pageSize: 8 })}`,
         );
-        setDonorResults(res.items);
+        if (!cancelled) setDonorResults(res.items);
       } catch {
-        setDonorResults([]);
+        if (!cancelled) setDonorResults([]);
       }
     }, 240);
-    return () => clearTimeout(handle);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
   }, [client, donorQuery]);
 
   async function handleSubmit(e: FormEvent) {
@@ -403,7 +425,7 @@ export function FishCreatorDrawer({
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit}>
+    <form className="form" onSubmit={(e) => void handleSubmit(e)}>
       {!presetDonor && (
         <>
           <div className="field">
@@ -425,6 +447,7 @@ export function FishCreatorDrawer({
                     type="button"
                     className="ghost picker-item"
                     role="option"
+                    aria-selected={donor?.id === item.id}
                     onClick={() => {
                       setDonor(item);
                       setDonorQuery('');
@@ -496,12 +519,13 @@ export function FishCreatorDrawer({
 
       <div className="two-col">
         <div className="field">
-          <label>Color</label>
-          <ColorPickerControl value={colorCode} onChange={setColorCode} />
+          <label htmlFor="new-fish-color">Color</label>
+          <ColorPickerControl id="new-fish-color" value={colorCode} onChange={setColorCode} />
         </div>
         <div className="field">
-          <label>Accessory</label>
+          <label htmlFor="new-fish-accessory">Accessory</label>
           <AccessoryControl
+            id="new-fish-accessory"
             value={accessoryCode}
             presets={catalog.accessoryCodes}
             onChange={setAccessoryCode}

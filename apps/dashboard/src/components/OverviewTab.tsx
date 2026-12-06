@@ -20,7 +20,7 @@ import type {
   TabId,
   WebhookFilters,
 } from '../types';
-import { FishGlyph, HealthIcon, TierTag } from './UiPrimitives';
+import { FishGlyph, HealthIcon, OverviewSkeleton, TierTag } from './UiPrimitives';
 
 interface TooltipState {
   x: number;
@@ -71,10 +71,17 @@ function ActivityChart({
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
     const update = () => {
-      if (containerRef.current) setWidth(Math.max(containerRef.current.clientWidth, 280));
+      setWidth(Math.max(el.clientWidth, 280));
     };
     update();
+    if (typeof window.ResizeObserver === 'function') {
+      const observer = new window.ResizeObserver(update);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, []);
@@ -128,6 +135,7 @@ function ActivityChart({
         viewBox={`0 0 ${width} ${height}`}
         height={height}
         role="img"
+        aria-roledescription="chart"
         aria-label={`Game events per hour over the last 24 hours, peak ${Math.max(...hourly.map((p) => p.count))}`}
       >
         <defs>
@@ -226,7 +234,7 @@ function ActivityChart({
           height={innerHeight}
           fill="transparent"
           tabIndex={0}
-          aria-label="Hover or use arrow keys to read hourly values"
+          aria-label="Hover or use Left, Right, Home, End keys to inspect hourly event counts"
           onPointerMove={(e) => {
             const box = svgRef.current?.getBoundingClientRect();
             if (!box) return;
@@ -253,6 +261,12 @@ function ActivityChart({
             } else if (e.key === 'ArrowRight') {
               e.preventDefault();
               showAt((activeIndex ?? hourly.length - 1) + 1);
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              showAt(0);
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              showAt(hourly.length - 1);
             }
           }}
         />
@@ -288,7 +302,7 @@ export function OverviewTab({
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
 
   if (!data) {
-    return <p className="empty">Loading overview…</p>;
+    return <OverviewSkeleton />;
   }
 
   const statusLabel = (s: HealthStatus) =>
@@ -310,10 +324,10 @@ export function OverviewTab({
 
   const webhookParts = stats
     ? [
-        { key: 'processed' as const, label: 'Processed', color: 'var(--green-bright)' },
-        { key: 'duplicate' as const, label: 'Duplicate', color: 'var(--neutral)' },
-        { key: 'received' as const, label: 'Pending', color: 'var(--amber-bright)' },
-        { key: 'failed' as const, label: 'Failed', color: 'var(--red-bright)' },
+        { key: 'processed' as const, label: t('processed'), color: 'var(--green-bright)' },
+        { key: 'duplicate' as const, label: t('duplicate'), color: 'var(--neutral)' },
+        { key: 'received' as const, label: t('pending'), color: 'var(--amber-bright)' },
+        { key: 'failed' as const, label: t('failed'), color: 'var(--red-bright)' },
       ]
     : [];
   const webhookTotal = stats
@@ -331,7 +345,7 @@ export function OverviewTab({
     <div>
       {!stats && (
         <p className="banner" role="alert">
-          Database statistics are unavailable right now. Showing service health only.
+          {t('statsUnavailable')}
         </p>
       )}
 
@@ -400,21 +414,21 @@ export function OverviewTab({
                   label: t('kpiEndowment'),
                   display: compactRupiah(stats.totalDonationIdr || 0),
                   title: rupiahFormat.format(stats.totalDonationIdr || 0),
-                  sub: `${numberFormat.format(stats.donations.confirmed)} confirmed`,
+                  sub: `${numberFormat.format(stats.donations.confirmed)} ${t('confirmed')}`,
                   onClick: () => onNavigate('donations', { donations: { status: 'confirmed' } }),
                 },
                 {
                   label: t('kpiDonors'),
                   display: numberFormat.format(stats.donors.total),
                   title: numberFormat.format(stats.donors.total),
-                  sub: `${numberFormat.format(stats.donors.nikSynced)} linked by NIK`,
+                  sub: `${numberFormat.format(stats.donors.nikSynced)} ${t('linkedByNik')}`,
                   onClick: () => onNavigate('donors'),
                 },
                 {
                   label: t('kpiNikSyncs'),
                   display: numberFormat.format(stats.donors.syncedLast24h),
                   title: numberFormat.format(stats.donors.syncedLast24h),
-                  sub: 'Last 24 hours',
+                  sub: t('last24h'),
                   onClick: () =>
                     onNavigate('donors', { donors: { source: 'nik', sort: 'synced_desc' } }),
                 },
@@ -423,8 +437,8 @@ export function OverviewTab({
                   display: numberFormat.format(
                     stats.fishByTier.reduce((sum, item) => sum + item.count, 0),
                   ),
-                  title: 'Active fish',
-                  sub: 'Across all aquariums',
+                  title: t('kpiActiveFish'),
+                  sub: t('acrossAquariums'),
                   onClick: () => onNavigate('fish', { fish: { status: 'active' } }),
                 },
                 {
@@ -433,8 +447,8 @@ export function OverviewTab({
                   title: numberFormat.format(stats.webhooks.last24h),
                   sub:
                     stats.webhooks.failed > 0
-                      ? `${numberFormat.format(stats.webhooks.failed)} failed total`
-                      : '0 failed deliveries',
+                      ? `${numberFormat.format(stats.webhooks.failed)} ${t('failedTotal')}`
+                      : t('zeroFailed'),
                   onClick: () =>
                     onNavigate('webhooks', {
                       webhooks: { status: stats.webhooks.failed > 0 ? 'failed' : 'all' },
@@ -447,22 +461,15 @@ export function OverviewTab({
                       ? compactFormat.format(stats.inventoryPoints)
                       : numberFormat.format(stats.inventoryPoints),
                   title: numberFormat.format(stats.inventoryPoints),
-                  sub: 'Donor wallets',
+                  sub: t('donorWallets'),
                   onClick: () => onNavigate('donors', { donors: { sort: 'points_desc' } }),
                 },
               ].map((tile) => (
-                <article
+                <button
                   key={tile.label}
+                  type="button"
                   className="card kpi-card"
-                  tabIndex={0}
-                  role="button"
                   onClick={tile.onClick}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      tile.onClick();
-                    }
-                  }}
                 >
                   <div className="kpi-top">
                     <span>{tile.label}</span>
@@ -474,7 +481,7 @@ export function OverviewTab({
                     {tile.display}
                   </div>
                   <div className="kpi-sub">{tile.sub}</div>
-                </article>
+                </button>
               ))}
             </div>
           </section>
@@ -489,6 +496,7 @@ export function OverviewTab({
                 <button
                   type="button"
                   className="secondary small"
+                  aria-expanded={showActivityTable}
                   onClick={() => setShowActivityTable((v) => !v)}
                 >
                   {showActivityTable ? t('hideTable') : t('showTable')}
@@ -541,7 +549,7 @@ export function OverviewTab({
                     >
                       <div className="tier-row-head">
                         <span className="tier-row-name">
-                          <span className="dot" style={{ background: color }} />
+                          <span className="dot" aria-hidden="true" style={{ background: color }} />
                           <span>{TIER_LABELS[tier.tierCode] ?? tier.tierCode}</span>
                         </span>
                         <span className="tier-row-count">
@@ -571,7 +579,7 @@ export function OverviewTab({
               <p className="muted">
                 {exhibition
                   ? `${exhibition.fish.length} featured fish · cursor #${exhibition.syncCursor} · refresh ${exhibition.refreshAfterSeconds}s`
-                  : 'Loading exhibition feed…'}
+                  : t('loadingExhibition')}
               </p>
             </div>
             <button type="button" className="secondary small" onClick={onReloadExhibition}>
@@ -579,7 +587,7 @@ export function OverviewTab({
             </button>
           </header>
           {exhibition && exhibition.fish.length === 0 ? (
-            <p className="empty">No active fish in Big Aquarium.</p>
+            <p className="empty">{t('noActiveBigAquarium')}</p>
           ) : (
             <div className="exhibition-grid">
               {(exhibition?.fish ?? []).map((fish) => (
@@ -618,11 +626,11 @@ export function OverviewTab({
           </header>
           <div className="mini-stats">
             {[
-              ['Lookups', numberFormat.format(lookupTotal)],
-              ['Found', numberFormat.format(endowment.totals.ok)],
-              ['Not found', numberFormat.format(endowment.totals.notFound)],
-              ['Errors', numberFormat.format(endowment.totals.error)],
-              ['Success rate', lookupSuccess],
+              [t('lookups'), numberFormat.format(lookupTotal)],
+              [t('found'), numberFormat.format(endowment.totals.ok)],
+              [t('notFound'), numberFormat.format(endowment.totals.notFound)],
+              [t('errors'), numberFormat.format(endowment.totals.error)],
+              [t('successRate'), lookupSuccess],
             ].map(([label, val]) => (
               <div key={label}>
                 <span className="muted">{label}</span>
@@ -631,7 +639,7 @@ export function OverviewTab({
             ))}
           </div>
           {endowment.recent.length === 0 ? (
-            <p className="empty">No NIK logins recorded yet.</p>
+            <p className="empty">{t('noLookupsYet')}</p>
           ) : (
             <div className="table-wrap">
               <table>
@@ -655,16 +663,16 @@ export function OverviewTab({
                           : 'is-critical';
                     const label =
                       rec.outcome === 'ok'
-                        ? 'Found'
+                        ? t('found')
                         : rec.outcome === 'not_found'
-                          ? 'Not found'
-                          : 'Error';
+                          ? t('notFound')
+                          : t('errors');
                     return (
                       <tr key={`${rec.at}-${idx}`}>
                         <td>{relativeTime(rec.at)}</td>
                         <td>
                           <span className={`pill-tag ${cls}`}>
-                            <span className="dot" />
+                            <span className="dot" aria-hidden="true" />
                             {label}
                           </span>
                         </td>
@@ -695,36 +703,28 @@ export function OverviewTab({
               </button>
             </header>
             {webhookTotal === 0 ? (
-              <p className="empty">No webhooks received yet.</p>
+              <p className="empty">{t('noWebhooksYet')}</p>
             ) : (
               <div
-                role="img"
+                className="pipeline-bar"
+                role="group"
                 aria-label={webhookParts
                   .map((p) => `${p.label}: ${stats.webhooks[p.key]}`)
                   .join(', ')}
-                style={{
-                  display: 'flex',
-                  gap: '3px',
-                  height: '12px',
-                  borderRadius: '999px',
-                  overflow: 'hidden',
-                  marginTop: '4px',
-                }}
               >
                 {webhookParts.map((part) => {
                   const count = stats.webhooks[part.key];
                   if (count === 0) return null;
+                  const pct = ((count / webhookTotal) * 100).toFixed(1);
                   return (
-                    <div
+                    <button
                       key={part.key}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`${part.label}: ${count}`}
+                      type="button"
+                      className="pipeline-seg"
+                      aria-label={`${part.label}: ${numberFormat.format(count)} (${pct}%)`}
                       style={{
                         flex: `${count} 0 0`,
-                        minWidth: '4px',
                         background: part.color,
-                        cursor: 'pointer',
                       }}
                       onClick={() => {
                         setTooltip(null);
@@ -735,10 +735,20 @@ export function OverviewTab({
                           x: e.clientX,
                           y: e.clientY,
                           value: numberFormat.format(count),
-                          label: `${part.label} · ${((count / webhookTotal) * 100).toFixed(1)}%`,
+                          label: `${part.label} · ${pct}%`,
                         })
                       }
                       onPointerLeave={() => setTooltip(null)}
+                      onFocus={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setTooltip({
+                          x: rect.left + rect.width / 2,
+                          y: rect.top,
+                          value: numberFormat.format(count),
+                          label: `${part.label} · ${pct}%`,
+                        });
+                      }}
+                      onBlur={() => setTooltip(null)}
                     />
                   );
                 })}
@@ -746,23 +756,25 @@ export function OverviewTab({
             )}
             <ul className="legend">
               {webhookParts.map((part) => (
-                <li
-                  key={part.key}
-                  className="clickable"
-                  onClick={() => onNavigate('webhooks', { webhooks: { status: part.key } })}
-                >
-                  <span className="swatch" style={{ background: part.color }} />
-                  <span>{part.label}</span>
-                  <strong>{numberFormat.format(stats.webhooks[part.key])}</strong>
+                <li key={part.key}>
+                  <button
+                    type="button"
+                    className="legend-btn"
+                    onClick={() => onNavigate('webhooks', { webhooks: { status: part.key } })}
+                  >
+                    <span
+                      className="swatch"
+                      aria-hidden="true"
+                      style={{ background: part.color }}
+                    />
+                    <span>{part.label}</span>
+                    <strong>{numberFormat.format(stats.webhooks[part.key])}</strong>
+                  </button>
                 </li>
               ))}
             </ul>
-            <div
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}
-            >
-              <h4 className="sub-title" style={{ flex: 1 }}>
-                {t('donationsRecorded')}
-              </h4>
+            <div className="sub-head">
+              <h4 className="sub-title">{t('donationsRecorded')}</h4>
               <button
                 type="button"
                 className="link"
@@ -773,15 +785,15 @@ export function OverviewTab({
             </div>
             <div className="mini-stats">
               {[
-                ['Confirmed', numberFormat.format(stats.donations.confirmed)],
-                ['Refunded', numberFormat.format(stats.donations.refunded)],
+                [t('confirmed'), numberFormat.format(stats.donations.confirmed)],
+                [t('refunded'), numberFormat.format(stats.donations.refunded)],
                 [
-                  'Refund rate',
+                  t('refundRate'),
                   stats.donations.confirmed + stats.donations.refunded === 0
                     ? '—'
                     : `${((stats.donations.refunded / (stats.donations.confirmed + stats.donations.refunded)) * 100).toFixed(1)}%`,
                 ],
-                ['Points balance', numberFormat.format(stats.inventoryPoints)],
+                [t('kpiPoints'), numberFormat.format(stats.inventoryPoints)],
               ].map(([label, val]) => (
                 <div key={label}>
                   <span className="muted">{label}</span>
@@ -803,7 +815,7 @@ export function OverviewTab({
               </div>
             </header>
             {stats.recentEvents.length === 0 ? (
-              <p className="empty">No game events yet.</p>
+              <p className="empty">{t('noEventsYet')}</p>
             ) : (
               <div className="table-wrap">
                 <table>
@@ -855,8 +867,8 @@ export function OverviewTab({
           className="tooltip"
           role="status"
           style={{
-            left: `${Math.min(tooltip.x + 14, window.innerWidth - 180)}px`,
-            top: `${Math.max(tooltip.y - 54, 8)}px`,
+            left: `${Math.max(8, Math.min(tooltip.x + 14, window.innerWidth - 200))}px`,
+            top: `${tooltip.y < 72 ? tooltip.y + 18 : tooltip.y - 54}px`,
           }}
         >
           <strong>{tooltip.value}</strong>

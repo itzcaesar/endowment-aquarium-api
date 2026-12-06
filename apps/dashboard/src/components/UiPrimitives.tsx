@@ -1,7 +1,208 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { ACCESSORY_LABELS, NAMED_COLORS, TIER_LABELS, numberFormat } from '../i18n';
 import type { HealthStatus, TabId } from '../types';
+
+const iconProps = {
+  width: 16,
+  height: 16,
+  viewBox: '0 0 20 20',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.7,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true as const,
+};
+
+export function MenuIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M3.5 5.5h13" />
+      <path d="M3.5 10h13" />
+      <path d="M3.5 14.5h13" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M5.5 5.5 14.5 14.5" />
+      <path d="M14.5 5.5 5.5 14.5" />
+    </svg>
+  );
+}
+
+export function RefreshIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6L16.5 7.3" />
+      <path d="M16.5 3.5v3.8h-3.8" />
+    </svg>
+  );
+}
+
+export function SunIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <circle cx={10} cy={10} r={3.2} />
+      <path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1" />
+    </svg>
+  );
+}
+
+export function MoonIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M15.8 11.9A6.2 6.2 0 0 1 8.1 4.2a6.4 6.4 0 1 0 7.7 7.7Z" />
+    </svg>
+  );
+}
+
+export function EyeIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M2.3 10s2.8-4.8 7.7-4.8 7.7 4.8 7.7 4.8-2.8 4.8-7.7 4.8S2.3 10 2.3 10Z" />
+      <circle cx={10} cy={10} r={2.2} />
+    </svg>
+  );
+}
+
+export function EyeOffIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M3.2 3.2 16.8 16.8" />
+      <path d="M8.4 5.4A7.6 7.6 0 0 1 10 5.2c4.9 0 7.7 4.8 7.7 4.8a13.2 13.2 0 0 1-2.5 3.1" />
+      <path d="M5.4 6.7A13.4 13.4 0 0 0 2.3 10s2.8 4.8 7.7 4.8c1.4 0 2.6-.3 3.7-.9" />
+    </svg>
+  );
+}
+
+export function SearchIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <circle cx={8.8} cy={8.8} r={5.3} />
+      <path d="m13 13 3.8 3.8" />
+    </svg>
+  );
+}
+
+export function CopyIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} width={13} height={13} className={className}>
+      <rect x={6.8} y={6.8} width={9.2} height={9.2} rx={2} />
+      <path d="M4.5 13.2H4a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 4 2.5h7.7a1.5 1.5 0 0 1 1.5 1.5v.5" />
+    </svg>
+  );
+}
+
+export function CheckIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} width={13} height={13} className={className}>
+      <path d="m4.5 10.5 3.5 3.5 7.5-8" />
+    </svg>
+  );
+}
+
+export function useSlashFocus(ref: RefObject<HTMLInputElement | null>): void {
+  useEffect(() => {
+    const onSlash = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.body.classList.contains('drawer-open')) return;
+      const active = document.activeElement;
+      const tag = active?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        (active instanceof window.HTMLElement && active.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      ref.current?.focus();
+    };
+    window.addEventListener('keydown', onSlash);
+    return () => window.removeEventListener('keydown', onSlash);
+  }, [ref]);
+}
+
+export function OverviewSkeleton() {
+  return (
+    <div role="status" aria-live="polite">
+      <span className="sr-only">Loading overview…</span>
+      <section aria-hidden="true">
+        <div className="skeleton skeleton-line w-28" style={{ marginBottom: '10px' }} />
+        <div className="grid health">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="card skeleton-card">
+              <div className="skeleton skeleton-line w-24" />
+              <div className="skeleton skeleton-line lg w-36" />
+              <div className="skeleton skeleton-line w-48" />
+            </div>
+          ))}
+        </div>
+      </section>
+      <section aria-hidden="true">
+        <div className="skeleton skeleton-line w-28" style={{ marginBottom: '10px' }} />
+        <div className="grid kpis">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="card skeleton-card">
+              <div className="skeleton skeleton-line w-24" />
+              <div className="skeleton skeleton-line xl w-32" />
+              <div className="skeleton skeleton-line w-28" />
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="grid two" aria-hidden="true">
+        {[0, 1].map((i) => (
+          <div key={i} className="card skeleton-card">
+            <div className="skeleton skeleton-line w-36" />
+            <div className="skeleton skeleton-line w-56" />
+            <div className="skeleton skeleton-chart" />
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+export function TableSkeleton({ columns, rows = 6 }: { columns: number; rows?: number }) {
+  return (
+    <div className="skeleton-table-wrap" role="status" aria-live="polite">
+      <span className="sr-only">Loading table…</span>
+      <div className="skeleton-table" aria-hidden="true">
+        {Array.from({ length: rows }).map((_, rowIdx) => (
+          <div key={rowIdx} className="skeleton-row">
+            {Array.from({ length: columns }).map((__, colIdx) => (
+              <div
+                key={colIdx}
+                className={`skeleton skeleton-line ${colIdx === 0 ? 'w-32' : 'w-20'}`}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function DrawerSkeleton() {
+  return (
+    <div className="stack" role="status" aria-live="polite">
+      <span className="sr-only">Loading details…</span>
+      <div className="skeleton-card" aria-hidden="true">
+        <div className="skeleton skeleton-line lg w-40" />
+        <div className="skeleton skeleton-line w-64" />
+        <div className="skeleton skeleton-line w-52" />
+        <div className="skeleton skeleton-block" />
+        <div className="skeleton skeleton-block" />
+      </div>
+    </div>
+  );
+}
 
 export function NavIcon({ tab }: { tab: TabId }) {
   const props = {
@@ -12,7 +213,7 @@ export function NavIcon({ tab }: { tab: TabId }) {
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
     className: 'nav-icon',
-    'aria-hidden': true,
+    'aria-hidden': true as const,
   };
 
   if (tab === 'overview') {
@@ -83,7 +284,7 @@ export function HealthIcon({ status }: { status: HealthStatus }) {
     strokeWidth: 1.8,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
-    'aria-hidden': true,
+    'aria-hidden': true as const,
   };
 
   if (status === 'good') {
@@ -146,21 +347,21 @@ export function IosSwitch({
   );
 }
 
-export function ActivePill({ active }: { active: boolean }) {
+export function ActivePill({ active, t }: { active: boolean; t?: (key: string) => string }) {
   return (
     <span className={`pill-tag ${active ? 'is-good' : 'is-muted'}`}>
       <span className="dot" aria-hidden="true" />
-      {active ? 'Active' : 'Inactive'}
+      {active ? (t?.('active') ?? 'Active') : (t?.('inactive') ?? 'Inactive')}
     </span>
   );
 }
 
-export function WebhookStatusPill({ status }: { status: string }) {
+export function WebhookStatusPill({ status, t }: { status: string; t?: (key: string) => string }) {
   const map: Record<string, [string, string]> = {
-    processed: ['is-good', 'Processed'],
-    duplicate: ['is-muted', 'Duplicate'],
-    received: ['is-warning', 'Pending'],
-    failed: ['is-critical', 'Failed'],
+    processed: ['is-good', t?.('processed') ?? 'Processed'],
+    duplicate: ['is-muted', t?.('duplicate') ?? 'Duplicate'],
+    received: ['is-warning', t?.('pending') ?? 'Pending'],
+    failed: ['is-critical', t?.('failed') ?? 'Failed'],
   };
   const [cls, label] = map[status] ?? ['is-muted', status];
   return (
@@ -211,19 +412,22 @@ export function Pagination({
   total,
   pageCount,
   onChange,
+  t,
 }: {
   page: number;
   pageSize: number;
   total: number;
   pageCount: number;
   onChange: (next: number) => void;
+  t?: (key: string) => string;
 }) {
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(page * pageSize, total);
+  const ofWord = t?.('of') ?? 'of';
   return (
     <div className="pager">
       <span className="muted">
-        {numberFormat.format(from)}–{numberFormat.format(to)} of {numberFormat.format(total)}
+        {numberFormat.format(from)}–{numberFormat.format(to)} {ofWord} {numberFormat.format(total)}
       </span>
       <div className="pager-buttons">
         <button
@@ -232,10 +436,10 @@ export function Pagination({
           disabled={page <= 1}
           onClick={() => onChange(page - 1)}
         >
-          Previous
+          {t?.('previous') ?? 'Previous'}
         </button>
         <span className="muted">
-          Page {page} of {pageCount}
+          {t?.('page') ?? 'Page'} {page} {ofWord} {pageCount}
         </span>
         <button
           type="button"
@@ -243,7 +447,7 @@ export function Pagination({
           disabled={page >= pageCount}
           onClick={() => onChange(page + 1)}
         >
-          Next
+          {t?.('next') ?? 'Next'}
         </button>
       </div>
     </div>
@@ -255,11 +459,13 @@ export function ConfirmButton({
   confirmLabel,
   onConfirm,
   tone = 'danger',
+  t,
 }: {
   label: string;
   confirmLabel: string;
   onConfirm: () => Promise<void>;
   tone?: 'danger' | 'primary';
+  t?: (key: string) => string;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -302,16 +508,18 @@ export function ConfirmButton({
         disabled={busy}
         onClick={() => setConfirming(false)}
       >
-        Cancel
+        {t?.('cancel') ?? 'Cancel'}
       </button>
     </span>
   );
 }
 
 export function ColorPickerControl({
+  id,
   value,
   onChange,
 }: {
+  id?: string;
   value: string;
   onChange: (next: string) => void;
 }) {
@@ -322,6 +530,7 @@ export function ColorPickerControl({
   return (
     <div className="stack">
       <select
+        id={id}
         value={mode}
         onChange={(e) => {
           const next = e.target.value;
@@ -358,10 +567,12 @@ export function ColorPickerControl({
 }
 
 export function AccessoryControl({
+  id,
   value,
   presets,
   onChange,
 }: {
+  id?: string;
   value: string;
   presets: string[];
   onChange: (next: string) => void;
@@ -376,6 +587,7 @@ export function AccessoryControl({
   return (
     <div className="stack">
       <select
+        id={id}
         value={customMode ? '__CUSTOM__' : value}
         onChange={(e) => {
           const next = e.target.value;
@@ -414,30 +626,63 @@ export function CopyButton({
   value,
   label = 'Copy',
   onCopied,
+  onError,
 }: {
   value: string;
   label?: string;
   onCopied?: (message: string) => void;
+  onError?: (message: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  async function handleCopy() {
+    if (!window.navigator.clipboard?.writeText) {
+      onError?.('Clipboard unavailable');
+      return;
+    }
+    try {
+      await window.navigator.clipboard.writeText(value);
+      setCopied(true);
+      onCopied?.(`Copied ${value}`);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      onError?.('Clipboard permission denied');
+    }
+  }
+
   return (
     <button
       type="button"
       className="copy-btn"
       title={`Copy ${value}`}
+      aria-label={`Copy ${value}`}
       onClick={(e) => {
         e.stopPropagation();
-        void navigator.clipboard?.writeText(value).then(() => {
-          setCopied(true);
-          onCopied?.(`Copied ${value}`);
-          window.setTimeout(() => setCopied(false), 1500);
-        });
+        void handleCopy();
       }}
     >
-      {copied ? 'Copied' : label}
+      {copied ? <CheckIcon /> : <CopyIcon />}
+      <span>{copied ? 'Copied' : label}</span>
     </button>
   );
 }
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
 
 export function Drawer({
   open,
@@ -452,34 +697,74 @@ export function Drawer({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const drawerRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<Element | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current = document.activeElement;
     document.body.classList.add('drawer-open');
+    const rafId = window.requestAnimationFrame(() => {
+      closeBtnRef.current?.focus();
+    });
+
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key === 'Tab' && drawerRef.current) {
+        const focusables = [...drawerRef.current.querySelectorAll(FOCUSABLE_SELECTOR)].filter(
+          (el): el is InstanceType<typeof window.HTMLElement> =>
+            el instanceof window.HTMLElement && el.offsetParent !== null,
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKey);
     return () => {
+      window.cancelAnimationFrame(rafId);
       document.body.classList.remove('drawer-open');
       window.removeEventListener('keydown', onKey);
+      if (previousFocusRef.current instanceof window.HTMLElement) {
+        previousFocusRef.current.focus();
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <>
-      <div className="drawer-backdrop" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div className="drawer-backdrop" aria-hidden="true" onClick={onClose} />
+      <aside
+        ref={drawerRef}
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="drawer-title"
+      >
         <header className="drawer-head">
           <h2 id="drawer-title">{title}</h2>
           <button
             ref={closeBtnRef}
             type="button"
             className="secondary small"
-            aria-label="Close panel"
+            aria-label={closeLabel}
             onClick={onClose}
           >
             {closeLabel}

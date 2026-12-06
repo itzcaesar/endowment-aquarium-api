@@ -13,12 +13,17 @@ import type {
   PublicAquarium,
   TierCode,
 } from '@telu/contracts';
-import { accessoryCodeSchema, colorCodeSchema, tierCodeSchema } from '@telu/contracts';
+import {
+  accessoryCodeSchema,
+  colorCodeSchema,
+  resolveAccessoryCost,
+  tierCodeSchema,
+} from '@telu/contracts';
 import { and, asc, desc, eq, gt, isNull, max, or, sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 
 import { calculateHunger, moodForHunger } from '../modules/fish/hunger-service.js';
-import { resolveTier } from '../modules/tiers/tier-service.js';
+import { resolveTier, type TierDefinition } from '../modules/tiers/tier-service.js';
 import { AppError } from '../shared/errors.js';
 import type { DatabaseConnection } from '../db/client.js';
 import * as schema from '../db/schema.js';
@@ -34,7 +39,7 @@ import type {
   SyncedDonor,
   WebhookProcessingResult,
 } from './types.js';
-import { hourlyBuckets } from '../modules/dashboard/hourly-buckets.js';
+import { hourlyBucketsFromAggregates } from '../modules/dashboard/hourly-buckets.js';
 
 type AppDatabase = PostgresJsDatabase<typeof schema>;
 type AppTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
@@ -42,6 +47,9 @@ type AppTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
 const SOURCE = 'endowment';
 const FEED_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 const MAX_POINTS = 2_147_483_647;
+const STATIC_CACHE_TTL_MS = 60_000;
+const BIG_AQUARIUM_CACHE_TTL_MS = 15_000;
+const STATS_CACHE_TTL_MS = 5_000;
 
 interface FishRow {
   id: string;
@@ -63,6 +71,14 @@ function safeCursor(value: bigint | number | string | null | undefined): number 
   const numeric = typeof value === 'bigint' ? Number(value) : Number(value);
   if (!Number.isSafeInteger(numeric) || numeric < 0) {
     throw new AppError(500, 'CURSOR_OVERFLOW', 'Cursor tidak dapat diserialisasi dengan aman');
+  }
+  return numeric;
+}
+
+function safeInt(value: bigint | number | string): number {
+  const numeric = typeof value === 'bigint' ? Number(value) : Number(value);
+  if (!Number.isSafeInteger(numeric)) {
+    throw new AppError(500, 'NUMBER_OVERFLOW', 'Angka tidak dapat diserialisasi dengan aman');
   }
   return numeric;
 }
@@ -123,6 +139,15 @@ function highestTier(
 }
 
 export class PostgresStore implements AppStore {
+  private tiersCache: { at: number; rows: TierDefinition[] } | null = null;
+  private speciesCache: {
+    at: number;
+    byTier: Map<TierCode, string>;
+  } | null = null;
+  private statsCache: { at: number; value: StoreStats } | null = null;
+  private statsInflight: Promise<StoreStats> | null = null;
+  private readonly bigAquariumCache = new Map<number, { at: number; value: BigAquarium }>();
+
   public constructor(private readonly connection: DatabaseConnection) {}
 
   public async close(): Promise<void> {
@@ -131,6 +156,60 @@ export class PostgresStore implements AppStore {
 
   private get db(): AppDatabase {
     return this.connection.db;
+  }
+
+  private invalidateCaches(): void {
+    this.statsCache = null;
+    this.bigAquariumCache.clear();
+  }
+
+  private async getCachedTiers(db: AppDatabase | AppTransaction): Promise<TierDefinition[]> {
+    const now = Date.now();
+    if (this.tiersCache && now - this.tiersCache.at < STATIC_CACHE_TTL_MS) {
+      return this.tiersCache.rows;
+    }
+    const rows = await db
+      .select({
+        code: schema.fishTiers.code,
+        minAmount: schema.fishTiers.minAmount,
+        maxAmount: schema.fishTiers.maxAmount,
+        rarityOrder: schema.fishTiers.rarityOrder,
+      })
+      .from(schema.fishTiers)
+      .orderBy(asc(schema.fishTiers.rarityOrder));
+    const parsed = rows.map((row) => ({ ...row, code: tierCodeSchema.parse(row.code) }));
+    this.tiersCache = { at: now, rows: parsed };
+    return parsed;
+  }
+
+  private async getSpeciesForTier(
+    db: AppDatabase | AppTransaction,
+    tierCode: TierCode,
+  ): Promise<string> {
+    const now = Date.now();
+    if (this.speciesCache && now - this.speciesCache.at < STATIC_CACHE_TTL_MS) {
+      const hit = this.speciesCache.byTier.get(tierCode);
+      if (hit) return hit;
+    }
+    const rows = await db
+      .select({
+        code: schema.fishSpecies.code,
+        defaultTierCode: schema.fishSpecies.defaultTierCode,
+      })
+      .from(schema.fishSpecies)
+      .where(eq(schema.fishSpecies.active, true))
+      .orderBy(asc(schema.fishSpecies.code));
+    const byTier = new Map<TierCode, string>();
+    for (const row of rows) {
+      const tier = tierCodeSchema.parse(row.defaultTierCode);
+      if (!byTier.has(tier)) byTier.set(tier, row.code);
+    }
+    this.speciesCache = { at: now, byTier };
+    const selected = byTier.get(tierCode);
+    if (!selected) {
+      throw new AppError(500, 'SPECIES_NOT_CONFIGURED', 'Species untuk tier belum tersedia');
+    }
+    return selected;
   }
 
   private async aquariumBySlug(publicSlug: string) {
@@ -216,7 +295,10 @@ export class PostgresStore implements AppStore {
     const aquarium = rows[0];
     if (!aquarium) throw new AppError(404, 'AQUARIUM_NOT_FOUND', 'Aquarium tidak ditemukan');
 
-    const fishRows = await this.fishRowsForAquarium(this.db, aquarium.aquariumId, true);
+    const [fishRows, syncCursor] = await Promise.all([
+      this.fishRowsForAquarium(this.db, aquarium.aquariumId, true),
+      this.aquariumCursor(this.db, aquarium.aquariumId),
+    ]);
     const activeRows = fishRows.filter((row) => row.isActive);
     return {
       aquariumId: aquarium.aquariumId,
@@ -228,7 +310,7 @@ export class PostgresStore implements AppStore {
         highestTier: highestTier(activeRows),
       },
       fish: fishRows.map((row) => toPersonalFish(row, now)),
-      syncCursor: await this.aquariumCursor(this.db, aquarium.aquariumId),
+      syncCursor,
     };
   }
 
@@ -236,7 +318,10 @@ export class PostgresStore implements AppStore {
     const aquarium = await this.aquariumBySlug(publicSlug);
     if (!aquarium) throw new AppError(404, 'AQUARIUM_NOT_FOUND', 'Aquarium tidak ditemukan');
 
-    const fishRows = await this.fishRowsForAquarium(this.db, aquarium.id, false);
+    const [fishRows, syncCursor] = await Promise.all([
+      this.fishRowsForAquarium(this.db, aquarium.id, false),
+      this.aquariumCursor(this.db, aquarium.id),
+    ]);
     return {
       aquariumId: aquarium.id,
       publicSlug: aquarium.publicSlug,
@@ -249,46 +334,82 @@ export class PostgresStore implements AppStore {
         highestTier: highestTier(fishRows),
       },
       fish: fishRows.map((row) => toPersonalFish(row, now)),
-      syncCursor: await this.aquariumCursor(this.db, aquarium.id),
+      syncCursor,
     };
   }
 
   public async getBigAquarium(limit: number): Promise<BigAquarium> {
-    const rows = await this.db
-      .selectDistinctOn([schema.donors.id], {
-        id: schema.fish.id,
-        speciesCode: schema.fishSpecies.code,
-        assetCode: schema.fishSpecies.unityAssetCode,
-        tierCode: schema.fish.tierCode,
-        donorDisplayName: schema.donors.displayName,
-        showNamePublicly: schema.donors.showNamePublicly,
-        colorCode: schema.fish.colorCode,
-        accessoryCode: schema.fish.accessoryCode,
-      })
-      .from(schema.fish)
-      .innerJoin(schema.aquariums, eq(schema.aquariums.id, schema.fish.aquariumId))
-      .innerJoin(schema.donors, eq(schema.donors.id, schema.aquariums.donorId))
-      .innerJoin(schema.fishSpecies, eq(schema.fishSpecies.code, schema.fish.speciesCode))
-      .where(eq(schema.fish.isActive, true))
-      .orderBy(schema.donors.id, desc(schema.fish.createdAt))
-      .limit(limit);
+    const cached = this.bigAquariumCache.get(limit);
+    const nowMs = Date.now();
+    if (cached && nowMs - cached.at < BIG_AQUARIUM_CACHE_TTL_MS) {
+      return cached.value;
+    }
 
-    return {
+    const sqlClient = this.connection.sql;
+    const [rows, syncCursor] = await Promise.all([
+      sqlClient<
+        {
+          id: string;
+          species_code: string;
+          asset_code: string;
+          tier_code: string;
+          donor_display_name: string | null;
+          show_name_publicly: boolean;
+          color_code: string;
+          accessory_code: string;
+        }[]
+      >`
+        select id, species_code, asset_code, tier_code, donor_display_name,
+               show_name_publicly, color_code, accessory_code
+        from (
+          select f.id, s.code as species_code, s.unity_asset_code as asset_code,
+                 f.tier_code, d.display_name as donor_display_name,
+                 d.show_name_publicly, f.color_code, f.accessory_code, f.created_at,
+                 row_number() over (partition by d.id order by f.created_at desc) as rn
+          from fish f
+          join aquariums a on a.id = f.aquarium_id
+          join donors d on d.id = a.donor_id
+          join fish_species s on s.code = f.species_code
+          where f.is_active
+        ) ranked
+        where rn = 1
+        order by created_at desc
+        limit ${limit}`,
+      this.globalCursor(this.db),
+    ]);
+
+    const result: BigAquarium = {
       mode: 'EXHIBITION',
       refreshAfterSeconds: 60,
-      syncCursor: await this.globalCursor(this.db),
+      syncCursor,
       fish: rows.map((row) =>
         toPublicFish({
-          ...row,
-          donorDisplayName: publicDonorName(row.donorDisplayName, row.showNamePublicly),
+          id: row.id,
+          speciesCode: row.species_code,
+          assetCode: row.asset_code,
+          tierCode: row.tier_code,
+          donorDisplayName: publicDonorName(row.donor_display_name, row.show_name_publicly),
+          colorCode: row.color_code,
+          accessoryCode: row.accessory_code,
         }),
       ),
     };
+
+    if (this.bigAquariumCache.size >= 50) {
+      const oldestKey = this.bigAquariumCache.keys().next().value;
+      if (oldestKey !== undefined) this.bigAquariumCache.delete(oldestKey);
+    }
+    this.bigAquariumCache.set(limit, { at: nowMs, value: result });
+    return result;
   }
 
   public async authenticateToken(tokenHash: string, now: Date): Promise<AuthenticatedToken | null> {
     const rows = await this.db
-      .select({ donorId: schema.accessTokens.donorId, expiresAt: schema.accessTokens.expiresAt })
+      .select({
+        donorId: schema.accessTokens.donorId,
+        expiresAt: schema.accessTokens.expiresAt,
+        usedAt: schema.accessTokens.usedAt,
+      })
       .from(schema.accessTokens)
       .where(
         and(
@@ -300,11 +421,15 @@ export class PostgresStore implements AppStore {
       .limit(1);
     const token = rows[0];
     if (!token) return null;
-    await this.db
-      .update(schema.accessTokens)
-      .set({ usedAt: sql`coalesce(${schema.accessTokens.usedAt}, now())` })
-      .where(eq(schema.accessTokens.tokenHash, tokenHash));
-    return token;
+    if (token.usedAt === null) {
+      await this.db
+        .update(schema.accessTokens)
+        .set({ usedAt: now })
+        .where(
+          and(eq(schema.accessTokens.tokenHash, tokenHash), isNull(schema.accessTokens.usedAt)),
+        );
+    }
+    return { donorId: token.donorId, expiresAt: token.expiresAt };
   }
 
   public async issueAccessToken(
@@ -341,20 +466,9 @@ export class PostgresStore implements AppStore {
 
   public async syncDonor(input: DonorSyncInput, now: Date): Promise<SyncedDonor> {
     const totalDonation = BigInt(input.totalDonation);
-    return this.db.transaction(async (tx) => {
-      const tierRows = await tx
-        .select({
-          code: schema.fishTiers.code,
-          minAmount: schema.fishTiers.minAmount,
-          maxAmount: schema.fishTiers.maxAmount,
-          rarityOrder: schema.fishTiers.rarityOrder,
-        })
-        .from(schema.fishTiers)
-        .orderBy(asc(schema.fishTiers.rarityOrder));
-      const tier = resolveTier(
-        totalDonation,
-        tierRows.map((row) => ({ ...row, code: tierCodeSchema.parse(row.code) })),
-      );
+    const synced = await this.db.transaction(async (tx) => {
+      const tierRows = await this.getCachedTiers(tx);
+      const tier = resolveTier(totalDonation, tierRows);
 
       const findDonor = async () =>
         (
@@ -376,7 +490,7 @@ export class PostgresStore implements AppStore {
             nik: input.nik,
             externalId: input.nik,
             displayName: input.name,
-            showNamePublicly: true,
+            showNamePublicly: false,
             totalDonation,
             tierCode: tier?.code ?? null,
             lastSyncedAt: now,
@@ -470,23 +584,10 @@ export class PostgresStore implements AppStore {
           .values({ aquariumId: aquarium.id, fishId, eventType, payload });
 
       if (tier) {
-        const speciesRows = await tx
-          .select({ code: schema.fishSpecies.code })
-          .from(schema.fishSpecies)
-          .where(
-            and(
-              eq(schema.fishSpecies.defaultTierCode, tier.code),
-              eq(schema.fishSpecies.active, true),
-            ),
-          )
-          .orderBy(asc(schema.fishSpecies.code))
-          .limit(1);
-        const species = speciesRows[0];
-        if (!species)
-          throw new AppError(500, 'SPECIES_NOT_CONFIGURED', 'Species untuk tier belum tersedia');
+        const speciesCode = await this.getSpeciesForTier(tx, tier.code);
         const payload = {
           tierCode: tier.code,
-          speciesCode: species.code,
+          speciesCode,
           source: 'endowment.sync',
         };
 
@@ -497,7 +598,7 @@ export class PostgresStore implements AppStore {
               aquariumId: aquarium.id,
               donationId: null,
               tierCode: tier.code,
-              speciesCode: species.code,
+              speciesCode,
               source: 'endowment_sync',
             })
             .returning({ id: schema.fish.id });
@@ -513,7 +614,7 @@ export class PostgresStore implements AppStore {
               isActive: true,
               deactivatedReason: null,
               tierCode: tier.code,
-              speciesCode: species.code,
+              speciesCode,
               updatedAt: now,
             })
             .where(eq(schema.fish.id, syncFish.id));
@@ -521,7 +622,7 @@ export class PostgresStore implements AppStore {
         } else if (syncFish.isActive && tierChanged && syncFish.tierCode !== tier.code) {
           await tx
             .update(schema.fish)
-            .set({ tierCode: tier.code, speciesCode: species.code, updatedAt: now })
+            .set({ tierCode: tier.code, speciesCode, updatedAt: now })
             .where(eq(schema.fish.id, syncFish.id));
           await event(syncFish.id, 'fish.tier_changed', payload);
         }
@@ -542,9 +643,33 @@ export class PostgresStore implements AppStore {
         publicSlug: aquarium.publicSlug,
       };
     });
+
+    this.invalidateCaches();
+    return synced;
   }
 
   public async getStats(now: Date): Promise<StoreStats> {
+    const nowMs = Date.now();
+    if (this.statsCache && nowMs - this.statsCache.at < STATS_CACHE_TTL_MS) {
+      return this.statsCache.value;
+    }
+    if (this.statsInflight) {
+      return this.statsInflight;
+    }
+
+    const run = this.computeStats(now)
+      .then((value) => {
+        this.statsCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        this.statsInflight = null;
+      });
+    this.statsInflight = run;
+    return run;
+  }
+
+  private async computeStats(now: Date): Promise<StoreStats> {
     const sqlClient = this.connection.sql;
     const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
     const windowStart = new Date(now.getTime() - 25 * 60 * 60 * 1000).toISOString();
@@ -570,19 +695,21 @@ export class PostgresStore implements AppStore {
           from webhook_events group by status`,
         sqlClient<{ points: string }[]>`
           select coalesce(sum(points), 0)::text as points from player_inventory`,
-        sqlClient<{ created_at: Date | string }[]>`
-          select created_at from game_events
-          where created_at >= ${windowStart}::timestamptz`,
+        sqlClient<{ bucket: Date | string; count: number }[]>`
+          select date_trunc('hour', created_at) as bucket, count(*)::int as count
+          from game_events
+          where created_at >= ${windowStart}::timestamptz
+          group by 1`,
         sqlClient<
           {
-            id: number;
+            id: string;
             event_type: string;
             tier_code: string | null;
             public_slug: string;
             created_at: Date | string;
           }[]
         >`
-          select e.id::int as id, e.event_type, f.tier_code, a.public_slug, e.created_at
+          select e.id::text as id, e.event_type, f.tier_code, a.public_slug, e.created_at
           from game_events e
           join aquariums a on a.id = e.aquarium_id
           left join fish f on f.id = e.fish_id
@@ -614,14 +741,11 @@ export class PostgresStore implements AppStore {
         failed: countFor(webhookRows, 'failed'),
         last24h: webhookRows.reduce((sum, row) => sum + row.last_24h, 0),
       },
-      inventoryPoints: Number(pointRows[0]?.points ?? 0),
-      totalDonationIdr: Number(donors?.total_idr ?? 0),
-      hourlyEvents: hourlyBuckets(
-        now,
-        hourlyRows.map((row) => new Date(row.created_at)),
-      ),
+      inventoryPoints: safeInt(pointRows[0]?.points ?? '0'),
+      totalDonationIdr: safeInt(donors?.total_idr ?? '0'),
+      hourlyEvents: hourlyBucketsFromAggregates(now, hourlyRows),
       recentEvents: recentRows.map((row) => ({
-        id: row.id,
+        id: safeCursor(row.id),
         eventType: row.event_type,
         tierCode: row.tier_code,
         publicSlug: row.public_slug,
@@ -654,7 +778,10 @@ export class PostgresStore implements AppStore {
     input: InventoryUpdateInput,
     now: Date,
   ): Promise<Inventory> {
-    return this.db.transaction(async (tx) => {
+    if (!Number.isInteger(input.pointsDelta) || input.pointsDelta >= 0) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'pointsDelta harus bernilai negatif');
+    }
+    const result = await this.db.transaction(async (tx) => {
       await tx
         .insert(schema.playerInventory)
         .values({ donorId })
@@ -672,40 +799,26 @@ export class PostgresStore implements AppStore {
       if (!current)
         throw new AppError(500, 'INVENTORY_UNAVAILABLE', 'Inventory tidak dapat dibaca');
 
-      const nextPoints =
-        input.points !== undefined
-          ? input.points
-          : input.pointsDelta !== undefined
-            ? current.points + input.pointsDelta
-            : current.points;
+      const nextPoints = current.points + input.pointsDelta;
       if (nextPoints < 0) {
         throw new AppError(409, 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
           currentPoints: current.points,
           requestedDelta: input.pointsDelta,
         });
       }
-      if (nextPoints > MAX_POINTS) {
-        throw new AppError(400, 'VALIDATION_ERROR', 'Jumlah poin melebihi batas maksimum');
-      }
-
-      const nextOwned =
-        input.ownedAccessories !== undefined
-          ? [...new Set(input.ownedAccessories)]
-          : input.addAccessories !== undefined
-            ? [...new Set([...current.ownedAccessories, ...input.addAccessories])]
-            : current.ownedAccessories;
 
       await tx
         .update(schema.playerInventory)
         .set({
           points: nextPoints,
-          ownedAccessories: nextOwned,
           updatedAt: now,
         })
         .where(eq(schema.playerInventory.donorId, donorId));
 
-      return { points: nextPoints, ownedAccessories: nextOwned };
+      return { points: nextPoints, ownedAccessories: current.ownedAccessories };
     });
+    this.invalidateCaches();
+    return result;
   }
 
   public async purchaseAccessory(
@@ -713,7 +826,8 @@ export class PostgresStore implements AppStore {
     input: InventoryPurchaseInput,
     now: Date,
   ): Promise<Inventory> {
-    return this.db.transaction(async (tx) => {
+    const cost = resolveAccessoryCost(input.accessoryCode, input.cost);
+    const result = await this.db.transaction(async (tx) => {
       await tx
         .insert(schema.playerInventory)
         .values({ donorId })
@@ -736,14 +850,14 @@ export class PostgresStore implements AppStore {
           accessoryCode: input.accessoryCode,
         });
       }
-      if (current.points < input.cost) {
+      if (current.points < cost) {
         throw new AppError(409, 'INSUFFICIENT_POINTS', 'Poin tidak mencukupi', {
           currentPoints: current.points,
-          requiredPoints: input.cost,
+          requiredPoints: cost,
         });
       }
 
-      const nextPoints = current.points - input.cost;
+      const nextPoints = current.points - cost;
       const nextOwned = [...current.ownedAccessories, input.accessoryCode];
 
       await tx
@@ -757,10 +871,12 @@ export class PostgresStore implements AppStore {
 
       return { points: nextPoints, ownedAccessories: nextOwned };
     });
+    this.invalidateCaches();
+    return result;
   }
 
   public async feedFish(donorId: string, fishId: string, now: Date): Promise<FeedFishResult> {
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       const rows = await tx
         .select({
           id: schema.fish.id,
@@ -819,6 +935,8 @@ export class PostgresStore implements AppStore {
         nextFeedAt: new Date(now.getTime() + FEED_COOLDOWN_MS).toISOString(),
       };
     });
+    this.invalidateCaches();
+    return result;
   }
 
   public async updateAppearance(
@@ -827,7 +945,7 @@ export class PostgresStore implements AppStore {
     appearance: AppearanceInput,
     now: Date,
   ): Promise<AppearanceResult> {
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       const rows = await tx
         .select({
           id: schema.fish.id,
@@ -854,6 +972,20 @@ export class PostgresStore implements AppStore {
       if (!fishRow) throw new AppError(404, 'FISH_NOT_FOUND', 'Fish tidak ditemukan');
       if (!fishRow.isActive) throw new AppError(409, 'FISH_INACTIVE', 'Fish sudah tidak aktif');
 
+      if (appearance.accessoryCode !== 'NONE') {
+        const invRows = await tx
+          .select({ ownedAccessories: schema.playerInventory.ownedAccessories })
+          .from(schema.playerInventory)
+          .where(eq(schema.playerInventory.donorId, donorId))
+          .limit(1);
+        const owned = invRows[0]?.ownedAccessories ?? [];
+        if (!owned.includes(appearance.accessoryCode)) {
+          throw new AppError(403, 'ACCESSORY_NOT_OWNED', 'Aksesoris belum dimiliki', {
+            accessoryCode: appearance.accessoryCode,
+          });
+        }
+      }
+
       await tx
         .update(schema.fish)
         .set({
@@ -875,6 +1007,8 @@ export class PostgresStore implements AppStore {
         ),
       };
     });
+    this.invalidateCaches();
+    return result;
   }
 
   public async getEvents(
@@ -920,7 +1054,7 @@ export class PostgresStore implements AppStore {
   ): Promise<WebhookProcessingResult> {
     const now = new Date();
     try {
-      return await this.db.transaction(async (tx) => {
+      const outcome = await this.db.transaction(async (tx) => {
         const inserted = await tx
           .insert(schema.webhookEvents)
           .values({
@@ -938,6 +1072,8 @@ export class PostgresStore implements AppStore {
           .returning({ id: schema.webhookEvents.id });
         const webhook = inserted[0];
         if (!webhook) return { duplicate: true };
+
+        const tierRows = await this.getCachedTiers(tx);
 
         if (event.eventType === 'donation.confirmed') {
           const existingDonation = await tx
@@ -958,6 +1094,11 @@ export class PostgresStore implements AppStore {
             return { duplicate: true };
           }
 
+          const tier = resolveTier(BigInt(event.data.amount), tierRows);
+          if (!tier) {
+            throw new AppError(422, 'NO_MATCHING_TIER', 'Nominal donasi tidak memiliki tier ikan');
+          }
+
           const donorRows = await tx
             .insert(schema.donors)
             .values({
@@ -969,25 +1110,72 @@ export class PostgresStore implements AppStore {
             .onConflictDoUpdate({
               target: schema.donors.externalId,
               set: {
-                displayName: event.data.donor.name,
-                email: event.data.donor.email,
-                showNamePublicly: event.data.donor.showName,
+                displayName: sql`coalesce(${schema.donors.displayName}, excluded.display_name)`,
+                email: sql`coalesce(${schema.donors.email}, excluded.email)`,
                 updatedAt: now,
               },
             })
             .returning({ id: schema.donors.id });
-          const donor = donorRows[0];
-          if (!donor) throw new AppError(500, 'DONOR_UPSERT_FAILED', 'Donor tidak dapat disimpan');
+          const donorRef = donorRows[0];
+          if (!donorRef)
+            throw new AppError(500, 'DONOR_UPSERT_FAILED', 'Donor tidak dapat disimpan');
+
+          const lockedDonors = await tx
+            .select({ id: schema.donors.id, totalDonation: schema.donors.totalDonation })
+            .from(schema.donors)
+            .where(eq(schema.donors.id, donorRef.id))
+            .for('update')
+            .limit(1);
+          const lockedDonor = lockedDonors[0];
+          if (!lockedDonor)
+            throw new AppError(500, 'DONOR_UPSERT_FAILED', 'Donor tidak dapat dikunci');
+
+          const newTotal = lockedDonor.totalDonation + BigInt(event.data.amount);
+          const donorTier = resolveTier(newTotal, tierRows);
+          await tx
+            .update(schema.donors)
+            .set({
+              totalDonation: newTotal,
+              tierCode: donorTier?.code ?? null,
+              updatedAt: now,
+            })
+            .where(eq(schema.donors.id, lockedDonor.id));
+
+          await tx
+            .insert(schema.playerInventory)
+            .values({ donorId: lockedDonor.id })
+            .onConflictDoNothing({ target: schema.playerInventory.donorId });
+          const invRows = await tx
+            .select({
+              points: schema.playerInventory.points,
+              granted: schema.playerInventory.donationPointsGranted,
+            })
+            .from(schema.playerInventory)
+            .where(eq(schema.playerInventory.donorId, lockedDonor.id))
+            .for('update')
+            .limit(1);
+          const inv = invRows[0] ?? { points: 0, granted: 0 };
+          const earned = Math.min(MAX_POINTS, Math.floor(safeInt(newTotal) / 10_000));
+          if (earned > inv.granted) {
+            await tx
+              .update(schema.playerInventory)
+              .set({
+                points: Math.min(MAX_POINTS, inv.points + (earned - inv.granted)),
+                donationPointsGranted: earned,
+                updatedAt: now,
+              })
+              .where(eq(schema.playerInventory.donorId, lockedDonor.id));
+          }
 
           const aquariumSlug = `aqr-${randomBytes(9).toString('base64url')}`;
           await tx
             .insert(schema.aquariums)
-            .values({ donorId: donor.id, publicSlug: aquariumSlug })
+            .values({ donorId: lockedDonor.id, publicSlug: aquariumSlug })
             .onConflictDoNothing({ target: schema.aquariums.donorId });
           const aquariumRows = await tx
             .select({ id: schema.aquariums.id })
             .from(schema.aquariums)
-            .where(eq(schema.aquariums.donorId, donor.id))
+            .where(eq(schema.aquariums.donorId, lockedDonor.id))
             .limit(1);
           const aquarium = aquariumRows[0];
           if (!aquarium)
@@ -996,7 +1184,7 @@ export class PostgresStore implements AppStore {
           const donationRows = await tx
             .insert(schema.donations)
             .values({
-              donorId: donor.id,
+              donorId: lockedDonor.id,
               webhookEventId: webhook.id,
               source: SOURCE,
               externalDonationId: event.data.donationId,
@@ -1010,37 +1198,7 @@ export class PostgresStore implements AppStore {
           if (!donation)
             throw new AppError(500, 'DONATION_CREATE_FAILED', 'Donasi tidak dapat disimpan');
 
-          const tierRows = await tx
-            .select({
-              code: schema.fishTiers.code,
-              minAmount: schema.fishTiers.minAmount,
-              maxAmount: schema.fishTiers.maxAmount,
-              rarityOrder: schema.fishTiers.rarityOrder,
-            })
-            .from(schema.fishTiers)
-            .orderBy(asc(schema.fishTiers.rarityOrder));
-          const tier = resolveTier(
-            BigInt(event.data.amount),
-            tierRows.map((row) => ({ ...row, code: tierCodeSchema.parse(row.code) })),
-          );
-          if (!tier) {
-            throw new AppError(422, 'NO_MATCHING_TIER', 'Nominal donasi tidak memiliki tier ikan');
-          }
-
-          const speciesRows = await tx
-            .select({ code: schema.fishSpecies.code })
-            .from(schema.fishSpecies)
-            .where(
-              and(
-                eq(schema.fishSpecies.defaultTierCode, tier.code),
-                eq(schema.fishSpecies.active, true),
-              ),
-            )
-            .orderBy(asc(schema.fishSpecies.code))
-            .limit(1);
-          const species = speciesRows[0];
-          if (!species)
-            throw new AppError(500, 'SPECIES_NOT_CONFIGURED', 'Species untuk tier belum tersedia');
+          const speciesCode = await this.getSpeciesForTier(tx, tier.code);
 
           const fishRows = await tx
             .insert(schema.fish)
@@ -1048,7 +1206,7 @@ export class PostgresStore implements AppStore {
               aquariumId: aquarium.id,
               donationId: donation.id,
               tierCode: tier.code,
-              speciesCode: species.code,
+              speciesCode,
             })
             .returning({ id: schema.fish.id });
           const createdFish = fishRows[0];
@@ -1059,7 +1217,7 @@ export class PostgresStore implements AppStore {
             aquariumId: aquarium.id,
             fishId: createdFish.id,
             eventType: 'fish.created',
-            payload: { tierCode: tier.code, speciesCode: species.code },
+            payload: { tierCode: tier.code, speciesCode },
           });
           await tx
             .update(schema.webhookEvents)
@@ -1071,6 +1229,8 @@ export class PostgresStore implements AppStore {
         const donationRows = await tx
           .select({
             id: schema.donations.id,
+            donorId: schema.donations.donorId,
+            amount: schema.donations.amount,
             status: schema.donations.status,
           })
           .from(schema.donations)
@@ -1080,6 +1240,7 @@ export class PostgresStore implements AppStore {
               eq(schema.donations.externalDonationId, event.data.donationId),
             ),
           )
+          .for('update')
           .limit(1);
         const donation = donationRows[0];
         if (!donation) throw new AppError(404, 'DONATION_NOT_FOUND', 'Donasi tidak ditemukan');
@@ -1095,6 +1256,30 @@ export class PostgresStore implements AppStore {
           .update(schema.donations)
           .set({ status: 'refunded', updatedAt: now })
           .where(eq(schema.donations.id, donation.id));
+
+        const lockedDonors = await tx
+          .select({ id: schema.donors.id, totalDonation: schema.donors.totalDonation })
+          .from(schema.donors)
+          .where(eq(schema.donors.id, donation.donorId))
+          .for('update')
+          .limit(1);
+        const lockedDonor = lockedDonors[0];
+        if (lockedDonor) {
+          const newTotal =
+            lockedDonor.totalDonation > donation.amount
+              ? lockedDonor.totalDonation - donation.amount
+              : 0n;
+          const donorTier = resolveTier(newTotal, tierRows);
+          await tx
+            .update(schema.donors)
+            .set({
+              totalDonation: newTotal,
+              tierCode: donorTier?.code ?? null,
+              updatedAt: now,
+            })
+            .where(eq(schema.donors.id, lockedDonor.id));
+        }
+
         const fishRows = await tx
           .select({
             id: schema.fish.id,
@@ -1103,6 +1288,7 @@ export class PostgresStore implements AppStore {
           })
           .from(schema.fish)
           .where(eq(schema.fish.donationId, donation.id))
+          .for('update')
           .limit(1);
         const refundedFish = fishRows[0];
         if (!refundedFish)
@@ -1125,6 +1311,9 @@ export class PostgresStore implements AppStore {
           .where(eq(schema.webhookEvents.id, webhook.id));
         return { duplicate: false };
       });
+
+      if (!outcome.duplicate) this.invalidateCaches();
+      return outcome;
     } catch (error) {
       await this.recordWebhookFailure(event, rawPayload, error);
       if (error instanceof AppError) throw error;
@@ -1139,26 +1328,30 @@ export class PostgresStore implements AppStore {
   ): Promise<void> {
     const errorMessage =
       error instanceof AppError ? `${error.code}: ${error.message}` : 'Internal processing error';
-    await this.db
-      .insert(schema.webhookEvents)
-      .values({
-        source: SOURCE,
-        externalEventId: event.eventId,
-        eventType: event.eventType,
-        payload: rawPayload,
-        signatureValid: true,
-        status: 'failed',
-        processingAttempts: 1,
-        errorMessage,
-      })
-      .onConflictDoUpdate({
-        target: [schema.webhookEvents.source, schema.webhookEvents.externalEventId],
-        set: {
-          status: 'failed',
+    try {
+      await this.db
+        .insert(schema.webhookEvents)
+        .values({
+          source: SOURCE,
+          externalEventId: event.eventId,
+          eventType: event.eventType,
+          payload: rawPayload,
           signatureValid: true,
-          processingAttempts: sql`${schema.webhookEvents.processingAttempts} + 1`,
+          status: 'failed',
+          processingAttempts: 1,
           errorMessage,
-        },
-      });
+        })
+        .onConflictDoUpdate({
+          target: [schema.webhookEvents.source, schema.webhookEvents.externalEventId],
+          set: {
+            status: 'failed',
+            signatureValid: true,
+            processingAttempts: sql`${schema.webhookEvents.processingAttempts} + 1`,
+            errorMessage,
+          },
+        });
+    } catch {
+      /* never mask the original processing failure */
+    }
   }
 }

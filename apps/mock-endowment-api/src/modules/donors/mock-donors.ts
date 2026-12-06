@@ -16,6 +16,9 @@ export const seededDonors: readonly MockEndowmentDonor[] = [
   { nik: '3171010101010005', nama: 'Eko Saputra', total_donasi: 5_000 },
 ];
 
+const MAX_MOCK_DONORS = 1_000;
+const SEEDED_NIKS = new Set(seededDonors.map((d) => d.nik));
+
 export class MockDonorDirectory {
   private readonly donors = new Map<string, MockEndowmentDonor>();
 
@@ -29,6 +32,14 @@ export class MockDonorDirectory {
   }
 
   public upsert(donor: MockEndowmentDonor): MockEndowmentDonor {
+    if (!this.donors.has(donor.nik) && this.donors.size >= MAX_MOCK_DONORS) {
+      for (const key of this.donors.keys()) {
+        if (!SEEDED_NIKS.has(key)) {
+          this.donors.delete(key);
+          break;
+        }
+      }
+    }
     this.donors.set(donor.nik, { ...donor });
     return { ...donor };
   }

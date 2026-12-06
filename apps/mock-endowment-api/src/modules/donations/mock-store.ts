@@ -32,6 +32,8 @@ export interface MockStore {
   };
 }
 
+const MAX_MOCK_RECORDS = 1_000;
+
 export class InMemoryMockStore implements MockStore {
   private readonly records = new Map<string, MockDonationRecord>();
 
@@ -64,6 +66,10 @@ export class InMemoryMockStore implements MockStore {
     };
     record.payload.eventId = record.eventId;
     record.payload.data.donationId = record.donationId;
+    if (this.records.size >= MAX_MOCK_RECORDS) {
+      const oldestKey = this.records.keys().next().value;
+      if (oldestKey !== undefined) this.records.delete(oldestKey);
+    }
     this.records.set(record.donationId, record);
     return record;
   }

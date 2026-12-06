@@ -8,10 +8,18 @@ import {
   verifyWebhookSignature,
 } from '../../modules/webhooks/signature-service.js';
 import { tierSeed } from '../../db/seed-data.js';
-import { appearanceInputSchema, bigAquariumQuerySchema } from '@telu/contracts';
+import {
+  appearanceInputSchema,
+  bigAquariumQuerySchema,
+  resolveAccessoryCost,
+} from '@telu/contracts';
 import { toCsv } from '../../modules/admin/csv.js';
 import { donorLookupUrl } from '../../modules/endowment/donor-directory.js';
-import { hourlyBuckets } from '../../modules/dashboard/hourly-buckets.js';
+import {
+  hourlyBuckets,
+  hourlyBucketsFromAggregates,
+} from '../../modules/dashboard/hourly-buckets.js';
+import { resolvePrepareFlag, resolveSslConfig } from '../../db/client.js';
 
 describe('tier resolver', () => {
   it.each([
@@ -162,11 +170,12 @@ describe('contract validation', () => {
 });
 
 describe('CSV export', () => {
-  it('quotes special characters and neutralises spreadsheet formulas', () => {
+  it('quotes special characters and neutralises spreadsheet formulas including leading whitespace', () => {
     const csv = toCsv(
       ['name', 'note'],
       [
         ['=HYPERLINK("x")', 'a,b'],
+        [' =cmd()', '\t@SUM(1,2)'],
         ['Dewi "D" Lestari', null],
       ],
     );
@@ -174,6 +183,7 @@ describe('CSV export', () => {
     expect(csv.slice(1).split('\r\n')).toEqual([
       'name,note',
       `"'=HYPERLINK(""x"")","a,b"`,
+      `' =cmd(),"'\t@SUM(1,2)"`,
       '"Dewi ""D"" Lestari",',
       '',
     ]);
@@ -194,6 +204,47 @@ describe('hourly buckets', () => {
     expect(buckets.at(-2)?.count).toBe(1);
     expect(buckets[0]).toEqual({ hour: '2026-11-19T13:00:00.000Z', count: 0 });
     expect(buckets.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(2);
+  });
+
+  it('builds 24 buckets from pre-aggregated SQL rows', () => {
+    const now = new Date('2026-11-20T12:30:00.000Z');
+    const buckets = hourlyBucketsFromAggregates(now, [
+      { bucket: '2026-11-20T12:00:00.000Z', count: 5 },
+      { bucket: '2026-11-20T10:00:00.000Z', count: 2 },
+    ]);
+    expect(buckets).toHaveLength(24);
+    expect(buckets.at(-1)).toEqual({ hour: '2026-11-20T12:00:00.000Z', count: 5 });
+    expect(buckets.at(-3)).toEqual({ hour: '2026-11-20T10:00:00.000Z', count: 2 });
+  });
+});
+
+describe('database client TLS and prepared statements', () => {
+  it('enforces certificate verification for remote and verify-full PostgreSQL connections', () => {
+    expect(resolveSslConfig('postgresql://u:p@localhost:5432/db')).toBe(false);
+    expect(resolveSslConfig('postgresql://u:p@db.supabase.co:5432/db')).toEqual({
+      rejectUnauthorized: true,
+    });
+    expect(resolveSslConfig('postgresql://u:p@db.supabase.co:5432/db?sslmode=verify-full')).toEqual(
+      {
+        rejectUnauthorized: true,
+      },
+    );
+    expect(resolveSslConfig('postgresql://u:p@db.supabase.co:5432/db?sslmode=disable')).toBe(false);
+  });
+
+  it('disables prepared statements only for transaction pooler port 6543 unless overridden', () => {
+    expect(resolvePrepareFlag('postgresql://u:p@db.example:5432/db')).toBe(true);
+    expect(resolvePrepareFlag('postgresql://u:p@pooler.supabase.com:6543/db')).toBe(false);
+    expect(resolvePrepareFlag('postgresql://u:p@pooler.supabase.com:6543/db', true)).toBe(true);
+  });
+});
+
+describe('server-side accessory pricing', () => {
+  it('overrides client cost for catalog accessories and prevents zero-cost purchases', () => {
+    expect(resolveAccessoryCost('TELU_CAP', 1)).toBe(100);
+    expect(resolveAccessoryCost('GRADUATION_HAT', 5)).toBe(250);
+    expect(resolveAccessoryCost('PIRATE_HAT', 0)).toBe(1);
+    expect(resolveAccessoryCost('PIRATE_HAT', 250)).toBe(250);
   });
 });
 

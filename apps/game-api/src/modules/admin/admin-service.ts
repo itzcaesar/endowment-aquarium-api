@@ -20,6 +20,8 @@ import type {
 
 type Db = Sql | TransactionSql;
 
+const EXPORT_BATCH_SIZE = 500;
+
 export interface AdminActor {
   ip: string | null;
   name?: string | null;
@@ -29,6 +31,14 @@ export interface AdminActor {
 function iso(value: Date | string | null): string | null {
   if (value === null) return null;
   return new Date(value).toISOString();
+}
+
+function safeNumber(value: string | number | bigint): number {
+  const numeric = typeof value === 'bigint' ? Number(value) : Number(value);
+  if (!Number.isSafeInteger(numeric)) {
+    throw new AppError(500, 'NUMBER_OVERFLOW', 'Angka tidak dapat diserialisasi dengan aman');
+  }
+  return numeric;
 }
 
 interface FishRow {
@@ -129,8 +139,8 @@ export class AdminService {
       tiers: tiers.map((tier) => ({
         code: tier.code,
         name: tier.name,
-        minAmount: Number(tier.min_amount),
-        maxAmount: tier.max_amount === null ? null : Number(tier.max_amount),
+        minAmount: safeNumber(tier.min_amount),
+        maxAmount: tier.max_amount === null ? null : safeNumber(tier.max_amount),
       })),
       species: species.map((item) => ({
         code: item.code,
@@ -205,6 +215,27 @@ export class AdminService {
     );
   }
 
+  public async *exportFish(now: Date): AsyncGenerator<AdminFish[]> {
+    let cursor: { createdAt: string; id: string } | null = null;
+    for (;;) {
+      const rows: FishRow[] = await this.sql<FishRow[]>`
+        ${this.fishSelect(this.sql)}
+        ${
+          cursor
+            ? this
+                .sql`where (f.created_at, f.id) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`
+            : this.sql``
+        }
+        order by f.created_at desc, f.id desc
+        limit ${EXPORT_BATCH_SIZE}`;
+      if (rows.length === 0) return;
+      yield rows.map((row) => toAdminFish(row, now));
+      if (rows.length < EXPORT_BATCH_SIZE) return;
+      const last = rows[rows.length - 1]!;
+      cursor = { createdAt: iso(last.created_at)!, id: last.id };
+    }
+  }
+
   public async getFish(id: string, now: Date, db: Db = this.sql): Promise<AdminFish> {
     const rows = await db<FishRow[]>`${this.fishSelect(db)} where f.id = ${id}::uuid`;
     const row = rows[0];
@@ -264,17 +295,102 @@ export class AdminService {
   }
 
   public async batchUpdateFish(input: FishBatchInput, actor: AdminActor, now: Date) {
-    const patch: Partial<FishUpdateInput> =
-      input.action === 'feed'
-        ? { hunger: 100, reason: input.reason }
-        : { isActive: input.action === 'activate', reason: input.reason };
-    const uniqueIds = [...new Set(input.fishIds)];
+    const uniqueIds = [...new Set(input.fishIds)].sort();
+    const nowIso = now.toISOString();
     return this.sql.begin(async (tx) => {
-      const updated = [];
-      for (const id of uniqueIds) {
-        updated.push(await this.updateFishTx(tx, id, patch, actor, now));
+      // Lock all rows in deterministic ID order in one round-trip to prevent deadlocks and N+1 churn.
+      const locked = await tx<{ id: string }[]>`
+        select id from fish where id = any(${uniqueIds}::uuid[]) order by id for update`;
+      if (locked.length !== uniqueIds.length) {
+        throw new AppError(404, 'FISH_NOT_FOUND', 'Fish tidak ditemukan');
       }
-      return { updatedCount: updated.length, items: updated };
+
+      const beforeRows = await tx<FishRow[]>`
+        ${this.fishSelect(tx)} where f.id = any(${uniqueIds}::uuid[])`;
+      const beforeById = new Map(beforeRows.map((row) => [row.id, toAdminFish(row, now)]));
+
+      if (input.action === 'feed') {
+        await tx`
+          update fish
+          set hunger = 100, last_fed_at = ${nowIso}::timestamptz, updated_at = ${nowIso}::timestamptz
+          where id = any(${uniqueIds}::uuid[])`;
+      } else {
+        const isActive = input.action === 'activate';
+        await tx`
+          update fish
+          set is_active = ${isActive},
+              deactivated_reason = ${isActive ? null : 'admin'},
+              updated_at = ${nowIso}::timestamptz
+          where id = any(${uniqueIds}::uuid[])`;
+      }
+
+      const afterRows = await tx<FishRow[]>`
+        ${this.fishSelect(tx)} where f.id = any(${uniqueIds}::uuid[])`;
+      const afterById = new Map(afterRows.map((row) => [row.id, toAdminFish(row, now)]));
+
+      const items: AdminFish[] = [];
+      const eventAquariumIds: string[] = [];
+      const eventFishIds: string[] = [];
+      const eventTypes: string[] = [];
+      const eventPayloads: string[] = [];
+      const auditTargetIds: string[] = [];
+      const auditChanges: string[] = [];
+
+      for (const id of uniqueIds) {
+        const before = beforeById.get(id)!;
+        const after = afterById.get(id)!;
+        items.push(after);
+
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        if (before.isActive !== after.isActive) {
+          changes.isActive = { from: before.isActive, to: after.isActive };
+          eventAquariumIds.push(after.aquariumId);
+          eventFishIds.push(id);
+          eventTypes.push(after.isActive ? 'fish.created' : 'fish.deactivated');
+          eventPayloads.push(
+            JSON.stringify(
+              after.isActive
+                ? {
+                    tierCode: after.tierCode,
+                    speciesCode: after.species.code,
+                    source: 'admin',
+                    reactivated: true,
+                  }
+                : { reason: 'admin' },
+            ),
+          );
+        }
+        if (input.action === 'feed') {
+          changes.hunger = { from: before.hunger, to: 100 };
+          eventAquariumIds.push(after.aquariumId);
+          eventFishIds.push(id);
+          eventTypes.push('fish.fed');
+          eventPayloads.push(JSON.stringify({ hunger: 100, source: 'admin' }));
+        }
+
+        auditTargetIds.push(id);
+        auditChanges.push(JSON.stringify(changes));
+      }
+
+      if (eventFishIds.length > 0) {
+        await tx`
+          insert into game_events (aquarium_id, fish_id, event_type, payload)
+          select * from unnest(
+            ${eventAquariumIds}::uuid[],
+            ${eventFishIds}::uuid[],
+            ${eventTypes}::varchar[],
+            ${eventPayloads}::jsonb[]
+          )`;
+      }
+
+      const label = this.actorLabel(actor);
+      const reasonValue = input.reason && input.reason.length > 0 ? input.reason : null;
+      await tx`
+        insert into admin_audit_log (action, target_type, target_id, changes, reason, actor_ip)
+        select 'fish.update', 'fish', t.target_id, t.changes, ${reasonValue}, ${label}
+        from unnest(${auditTargetIds}::varchar[], ${auditChanges}::jsonb[]) as t(target_id, changes)`;
+
+      return { updatedCount: items.length, items };
     });
   }
 
@@ -458,10 +574,14 @@ export class AdminService {
         select d.id, d.external_id, d.display_name, d.nik, d.email, d.show_name_publicly,
                d.total_donation::text, d.tier, d.last_synced_at, d.created_at, d.updated_at,
                a.id as aquarium_id, a.public_slug, a.name as aquarium_name,
-               (select count(*)::int from fish f where f.aquarium_id = a.id and f.is_active) as active_fish,
+               coalesce(fc.active_fish, 0) as active_fish,
                i.points, i.donation_points_granted, i.owned_accessories
         from donors d
         left join aquariums a on a.donor_id = d.id
+        left join lateral (
+          select count(*)::int as active_fish from fish f
+          where f.aquarium_id = a.id and f.is_active
+        ) fc on true
         left join player_inventory i on i.donor_id = d.id
         ${where}
         ${
@@ -478,37 +598,110 @@ export class AdminService {
         select count(*)::int as total from donors d left join aquariums a on a.donor_id = d.id ${where}`,
     ]);
     return pageOf(
-      rows.map((row) => {
-        const owned =
-          typeof row.owned_accessories === 'string'
-            ? (JSON.parse(row.owned_accessories) as string[])
-            : (row.owned_accessories ?? []);
-        return {
-          id: row.id,
-          externalId: row.external_id,
-          name: row.display_name,
-          nik: row.nik,
-          email: row.email,
-          source: row.nik ? 'nik' : 'webhook',
-          showNamePublicly: row.show_name_publicly,
-          totalDonation: Number(row.total_donation),
-          tierCode: row.tier,
-          aquariumId: row.aquarium_id,
-          publicSlug: row.public_slug,
-          aquariumName: row.aquarium_name,
-          activeFish: row.active_fish,
-          points: row.points ?? 0,
-          donationPointsGranted: row.donation_points_granted ?? 0,
-          ownedAccessories: owned,
-          lastSyncedAt: iso(row.last_synced_at),
-          createdAt: iso(row.created_at),
-          updatedAt: iso(row.updated_at),
-        };
-      }),
+      rows.map((row) => this.mapDonorRow(row)),
       counts[0]?.total ?? 0,
       query.page,
       query.pageSize,
     );
+  }
+
+  public async *exportDonors() {
+    type DonorExportRow = {
+      id: string;
+      external_id: string | null;
+      display_name: string | null;
+      nik: string | null;
+      email: string | null;
+      show_name_publicly: boolean;
+      total_donation: string;
+      tier: string | null;
+      last_synced_at: Date | string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+      aquarium_id: string | null;
+      public_slug: string | null;
+      aquarium_name: string | null;
+      active_fish: number;
+      points: number | null;
+      donation_points_granted: number | null;
+      owned_accessories: string[] | string | null;
+    };
+    let cursor: { createdAt: string; id: string } | null = null;
+    for (;;) {
+      const rows: DonorExportRow[] = await this.sql<DonorExportRow[]>`
+        select d.id, d.external_id, d.display_name, d.nik, d.email, d.show_name_publicly,
+               d.total_donation::text, d.tier, d.last_synced_at, d.created_at, d.updated_at,
+               a.id as aquarium_id, a.public_slug, a.name as aquarium_name,
+               coalesce(fc.active_fish, 0) as active_fish,
+               i.points, i.donation_points_granted, i.owned_accessories
+        from donors d
+        left join aquariums a on a.donor_id = d.id
+        left join lateral (
+          select count(*)::int as active_fish from fish f
+          where f.aquarium_id = a.id and f.is_active
+        ) fc on true
+        left join player_inventory i on i.donor_id = d.id
+        ${
+          cursor
+            ? this
+                .sql`where (d.created_at, d.id) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`
+            : this.sql``
+        }
+        order by d.created_at desc, d.id desc
+        limit ${EXPORT_BATCH_SIZE}`;
+      if (rows.length === 0) return;
+      yield rows.map((row) => this.mapDonorRow(row));
+      if (rows.length < EXPORT_BATCH_SIZE) return;
+      const last = rows[rows.length - 1]!;
+      cursor = { createdAt: iso(last.created_at)!, id: last.id };
+    }
+  }
+
+  private mapDonorRow(row: {
+    id: string;
+    external_id: string | null;
+    display_name: string | null;
+    nik: string | null;
+    email: string | null;
+    show_name_publicly: boolean;
+    total_donation: string;
+    tier: string | null;
+    last_synced_at: Date | string | null;
+    created_at: Date | string;
+    updated_at: Date | string;
+    aquarium_id: string | null;
+    public_slug: string | null;
+    aquarium_name: string | null;
+    active_fish: number;
+    points: number | null;
+    donation_points_granted: number | null;
+    owned_accessories: string[] | string | null;
+  }) {
+    const owned =
+      typeof row.owned_accessories === 'string'
+        ? (JSON.parse(row.owned_accessories) as string[])
+        : (row.owned_accessories ?? []);
+    return {
+      id: row.id,
+      externalId: row.external_id,
+      name: row.display_name,
+      nik: row.nik,
+      email: row.email,
+      source: row.nik ? 'nik' : 'webhook',
+      showNamePublicly: row.show_name_publicly,
+      totalDonation: safeNumber(row.total_donation),
+      tierCode: row.tier,
+      aquariumId: row.aquarium_id,
+      publicSlug: row.public_slug,
+      aquariumName: row.aquarium_name,
+      activeFish: row.active_fish,
+      points: row.points ?? 0,
+      donationPointsGranted: row.donation_points_granted ?? 0,
+      ownedAccessories: owned,
+      lastSyncedAt: iso(row.last_synced_at),
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+    };
   }
 
   public async getDonor(id: string, now: Date, db: Db = this.sql) {
@@ -578,7 +771,7 @@ export class AdminService {
       source: donor.nik ? 'nik' : 'webhook',
       canResync: donor.nik !== null,
       showNamePublicly: donor.show_name_publicly,
-      totalDonation: Number(donor.total_donation),
+      totalDonation: safeNumber(donor.total_donation),
       tierCode: donor.tier,
       lastSyncedAt: iso(donor.last_synced_at),
       createdAt: iso(donor.created_at),
@@ -596,7 +789,7 @@ export class AdminService {
         id: row.id,
         externalDonationId: row.external_donation_id,
         source: row.source,
-        amount: Number(row.amount),
+        amount: safeNumber(row.amount),
         currency: row.currency,
         status: row.status,
         donatedAt: iso(row.donated_at),
@@ -622,6 +815,10 @@ export class AdminService {
 
   public async updateDonor(id: string, input: DonorUpdateInput, actor: AdminActor, now: Date) {
     return this.sql.begin(async (tx) => {
+      const locked = await tx<{ id: string }[]>`
+        select id from donors where id = ${id}::uuid for update`;
+      if (!locked[0]) throw new AppError(404, 'DONOR_NOT_FOUND', 'Donor tidak ditemukan');
+
       const before = await this.getDonor(id, now, tx);
       await tx`
         update donors set
@@ -728,32 +925,82 @@ export class AdminService {
       sql<{ total: number }[]>`select count(*)::int as total from webhook_events ${where}`,
     ]);
     return pageOf(
-      rows.map((row) => {
-        const parsed =
-          typeof row.payload === 'string'
-            ? (JSON.parse(row.payload) as Record<string, unknown>)
-            : row.payload;
-        return {
-          id: row.id,
-          source: row.source,
-          externalEventId: row.external_event_id,
-          eventType: row.event_type,
-          signatureValid: row.signature_valid,
-          status: row.status,
-          processingAttempts: row.processing_attempts,
-          errorMessage: row.error_message,
-          donationId: typeof parsed.donationId === 'string' ? parsed.donationId : null,
-          amount: typeof parsed.amount === 'number' ? parsed.amount : null,
-          currency: typeof parsed.currency === 'string' ? parsed.currency : null,
-          payload: parsed,
-          receivedAt: iso(row.received_at),
-          processedAt: iso(row.processed_at),
-        };
-      }),
+      rows.map((row) => this.mapWebhookRow(row)),
       counts[0]?.total ?? 0,
       query.page,
       query.pageSize,
     );
+  }
+
+  public async *exportWebhooks() {
+    type WebhookExportRow = {
+      id: string;
+      source: string;
+      external_event_id: string;
+      event_type: string;
+      payload: Record<string, unknown> | string;
+      signature_valid: boolean;
+      status: string;
+      processing_attempts: number;
+      error_message: string | null;
+      received_at: Date | string;
+      processed_at: Date | string | null;
+    };
+    let cursor: { receivedAt: string; id: string } | null = null;
+    for (;;) {
+      const rows: WebhookExportRow[] = await this.sql<WebhookExportRow[]>`
+        select id, source, external_event_id, event_type, payload, signature_valid,
+               status::text as status, processing_attempts, error_message, received_at, processed_at
+        from webhook_events
+        ${
+          cursor
+            ? this
+                .sql`where (received_at, id) < (${cursor.receivedAt}::timestamptz, ${cursor.id}::uuid)`
+            : this.sql``
+        }
+        order by received_at desc, id desc
+        limit ${EXPORT_BATCH_SIZE}`;
+      if (rows.length === 0) return;
+      yield rows.map((row) => this.mapWebhookRow(row));
+      if (rows.length < EXPORT_BATCH_SIZE) return;
+      const last = rows[rows.length - 1]!;
+      cursor = { receivedAt: iso(last.received_at)!, id: last.id };
+    }
+  }
+
+  private mapWebhookRow(row: {
+    id: string;
+    source: string;
+    external_event_id: string;
+    event_type: string;
+    payload: Record<string, unknown> | string;
+    signature_valid: boolean;
+    status: string;
+    processing_attempts: number;
+    error_message: string | null;
+    received_at: Date | string;
+    processed_at: Date | string | null;
+  }) {
+    const parsed =
+      typeof row.payload === 'string'
+        ? (JSON.parse(row.payload) as Record<string, unknown>)
+        : row.payload;
+    return {
+      id: row.id,
+      source: row.source,
+      externalEventId: row.external_event_id,
+      eventType: row.event_type,
+      signatureValid: row.signature_valid,
+      status: row.status,
+      processingAttempts: row.processing_attempts,
+      errorMessage: row.error_message,
+      donationId: typeof parsed.donationId === 'string' ? parsed.donationId : null,
+      amount: typeof parsed.amount === 'number' ? parsed.amount : null,
+      currency: typeof parsed.currency === 'string' ? parsed.currency : null,
+      payload: parsed,
+      receivedAt: iso(row.received_at),
+      processedAt: iso(row.processed_at),
+    };
   }
 
   public async listDonations(query: DonationListQuery) {
@@ -805,28 +1052,93 @@ export class AdminService {
         select count(*)::int as total from donations dn join donors d on d.id = dn.donor_id ${where}`,
     ]);
     return pageOf(
-      rows.map((row) => ({
-        id: row.id,
-        donorId: row.donor_id,
-        donorExternalId: row.donor_external_id,
-        donorNik: row.donor_nik,
-        donorName: row.donor_name,
-        donorEmail: row.donor_email,
-        donorTierCode: row.donor_tier,
-        webhookEventId: row.webhook_event_id,
-        source: row.source,
-        externalDonationId: row.external_donation_id,
-        amount: Number(row.amount),
-        currency: row.currency,
-        status: row.status,
-        donatedAt: iso(row.donated_at),
-        createdAt: iso(row.created_at),
-        updatedAt: iso(row.updated_at),
-      })),
+      rows.map((row) => this.mapDonationRow(row)),
       counts[0]?.total ?? 0,
       query.page,
       query.pageSize,
     );
+  }
+
+  public async *exportDonations() {
+    type DonationExportRow = {
+      id: string;
+      donor_id: string;
+      donor_external_id: string | null;
+      donor_nik: string | null;
+      donor_name: string | null;
+      donor_email: string | null;
+      donor_tier: string | null;
+      webhook_event_id: string | null;
+      source: string;
+      external_donation_id: string;
+      amount: string;
+      currency: string;
+      status: string;
+      donated_at: Date | string;
+      created_at: Date | string;
+      updated_at: Date | string;
+    };
+    let cursor: { donatedAt: string; id: string } | null = null;
+    for (;;) {
+      const rows: DonationExportRow[] = await this.sql<DonationExportRow[]>`
+        select dn.id, dn.donor_id, d.external_id as donor_external_id, d.nik as donor_nik,
+               d.display_name as donor_name, d.email as donor_email, d.tier as donor_tier,
+               dn.webhook_event_id, dn.source, dn.external_donation_id, dn.amount::text,
+               dn.currency, dn.status::text as status, dn.donated_at, dn.created_at, dn.updated_at
+        from donations dn
+        join donors d on d.id = dn.donor_id
+        ${
+          cursor
+            ? this
+                .sql`where (dn.donated_at, dn.id) < (${cursor.donatedAt}::timestamptz, ${cursor.id}::uuid)`
+            : this.sql``
+        }
+        order by dn.donated_at desc, dn.id desc
+        limit ${EXPORT_BATCH_SIZE}`;
+      if (rows.length === 0) return;
+      yield rows.map((row) => this.mapDonationRow(row));
+      if (rows.length < EXPORT_BATCH_SIZE) return;
+      const last = rows[rows.length - 1]!;
+      cursor = { donatedAt: iso(last.donated_at)!, id: last.id };
+    }
+  }
+
+  private mapDonationRow(row: {
+    id: string;
+    donor_id: string;
+    donor_external_id: string | null;
+    donor_nik: string | null;
+    donor_name: string | null;
+    donor_email: string | null;
+    donor_tier: string | null;
+    webhook_event_id: string | null;
+    source: string;
+    external_donation_id: string;
+    amount: string;
+    currency: string;
+    status: string;
+    donated_at: Date | string;
+    created_at: Date | string;
+    updated_at: Date | string;
+  }) {
+    return {
+      id: row.id,
+      donorId: row.donor_id,
+      donorExternalId: row.donor_external_id,
+      donorNik: row.donor_nik,
+      donorName: row.donor_name,
+      donorEmail: row.donor_email,
+      donorTierCode: row.donor_tier,
+      webhookEventId: row.webhook_event_id,
+      source: row.source,
+      externalDonationId: row.external_donation_id,
+      amount: safeNumber(row.amount),
+      currency: row.currency,
+      status: row.status,
+      donatedAt: iso(row.donated_at),
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+    };
   }
 
   // ------------------------------------------------------------------ audit
@@ -873,23 +1185,69 @@ export class AdminService {
       sql<{ total: number }[]>`select count(*)::int as total from admin_audit_log ${where}`,
     ]);
     return pageOf(
-      rows.map((row) => ({
-        id: Number(row.id),
-        action: row.action,
-        targetType: row.target_type,
-        targetId: row.target_id,
-        changes:
-          typeof row.changes === 'string'
-            ? (JSON.parse(row.changes) as Record<string, unknown>)
-            : row.changes,
-        reason: row.reason,
-        actorIp: row.actor_ip,
-        createdAt: iso(row.created_at),
-      })),
+      rows.map((row) => this.mapAuditRow(row)),
       counts[0]?.total ?? 0,
       query.page,
       query.pageSize,
     );
+  }
+
+  public async *exportAudit() {
+    type AuditExportRow = {
+      id: string;
+      action: string;
+      target_type: string;
+      target_id: string;
+      changes: Record<string, unknown> | string;
+      reason: string | null;
+      actor_ip: string | null;
+      created_at: Date | string;
+    };
+    let lastId: string | null = null;
+    for (;;) {
+      const rows: AuditExportRow[] = await this.sql<AuditExportRow[]>`
+        select id::text, action, target_type, target_id, changes, reason, actor_ip, created_at
+        from admin_audit_log
+        ${lastId !== null ? this.sql`where id < ${lastId}::bigint` : this.sql``}
+        order by id desc
+        limit ${EXPORT_BATCH_SIZE}`;
+      if (rows.length === 0) return;
+      yield rows.map((row) => this.mapAuditRow(row));
+      if (rows.length < EXPORT_BATCH_SIZE) return;
+      lastId = rows[rows.length - 1]!.id;
+    }
+  }
+
+  private mapAuditRow(row: {
+    id: string;
+    action: string;
+    target_type: string;
+    target_id: string;
+    changes: Record<string, unknown> | string;
+    reason: string | null;
+    actor_ip: string | null;
+    created_at: Date | string;
+  }) {
+    return {
+      id: safeNumber(row.id),
+      action: row.action,
+      targetType: row.target_type,
+      targetId: row.target_id,
+      changes:
+        typeof row.changes === 'string'
+          ? (JSON.parse(row.changes) as Record<string, unknown>)
+          : row.changes,
+      reason: row.reason,
+      actorIp: row.actor_ip,
+      createdAt: iso(row.created_at),
+    };
+  }
+
+  private actorLabel(actor: AdminActor): string | null {
+    if (actor.ip) {
+      return actor.name ? `${actor.ip} · ${actor.name}`.slice(0, 64) : actor.ip.slice(0, 64);
+    }
+    return actor.name ? actor.name.slice(0, 64) : null;
   }
 
   private async audit(
@@ -901,9 +1259,7 @@ export class AdminService {
     changes: Record<string, unknown>,
     reason?: string,
   ) {
-    const label = actor.name
-      ? `${actor.name}${actor.ip ? ` · ${actor.ip}` : ''}`.slice(0, 64)
-      : actor.ip;
+    const label = this.actorLabel(actor);
     await db`
       insert into admin_audit_log (action, target_type, target_id, changes, reason, actor_ip)
       values (${action}, ${targetType}, ${targetId}, ${JSON.stringify(changes)}::jsonb,

@@ -30,7 +30,12 @@ process.on('SIGINT', () => {
   void shutdown('SIGINT');
 });
 process.on('unhandledRejection', (reason) => {
-  app.log.error({ err: reason }, 'Unhandled promise rejection');
+  app.log.fatal({ err: reason }, 'Unhandled promise rejection');
+  void shutdown('unhandledRejection');
+});
+process.on('uncaughtException', (error) => {
+  app.log.fatal({ err: error }, 'Uncaught exception');
+  void shutdown('uncaughtException');
 });
 
 await app.listen({ port: config.port, host: '0.0.0.0' });

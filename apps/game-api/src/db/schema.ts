@@ -38,20 +38,24 @@ const timestamps = {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 };
 
-export const donors = pgTable('donors', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  externalId: varchar('external_id', { length: 255 }).unique(),
-  nik: varchar('nik', { length: 20 }).unique(),
-  displayName: varchar('display_name', { length: 150 }),
-  email: varchar('email', { length: 255 }),
-  showNamePublicly: boolean('show_name_publicly').notNull().default(false),
-  totalDonation: bigint('total_donation', { mode: 'bigint' })
-    .notNull()
-    .default(sql`0`),
-  tierCode: varchar('tier', { length: 30 }),
-  lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
-  ...timestamps,
-});
+export const donors = pgTable(
+  'donors',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    externalId: varchar('external_id', { length: 255 }).unique(),
+    nik: varchar('nik', { length: 20 }).unique(),
+    displayName: varchar('display_name', { length: 150 }),
+    email: varchar('email', { length: 255 }),
+    showNamePublicly: boolean('show_name_publicly').notNull().default(false),
+    totalDonation: bigint('total_donation', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
+    tierCode: varchar('tier', { length: 30 }),
+    lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [index('donors_last_synced_at_idx').on(table.lastSyncedAt)],
+);
 
 export const aquariums = pgTable('aquariums', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -117,6 +121,7 @@ export const webhookEvents = pgTable(
     ),
     check('webhook_events_processing_attempts_check', sql`${table.processingAttempts} >= 0`),
     index('webhook_events_status_received_at_idx').on(table.status, table.receivedAt),
+    index('webhook_events_received_at_idx').on(table.receivedAt),
   ],
 );
 
@@ -180,23 +185,32 @@ export const fish = pgTable(
   (table) => [
     check('fish_hunger_check', sql`${table.hunger} between 0 and 100`),
     index('fish_aquarium_id_idx').on(table.aquariumId),
+    index('fish_aquarium_id_is_active_idx').on(table.aquariumId, table.isActive),
     index('fish_tier_code_idx').on(table.tierCode),
     index('fish_species_code_idx').on(table.speciesCode),
     index('fish_is_active_created_at_idx').on(table.isActive, table.createdAt),
   ],
 );
 
-export const accessTokens = pgTable('access_tokens', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  donorId: uuid('donor_id')
-    .notNull()
-    .references(() => donors.id),
-  tokenHash: varchar('token_hash', { length: 255 }).notNull().unique(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  usedAt: timestamp('used_at', { withTimezone: true }),
-  revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const accessTokens = pgTable(
+  'access_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    donorId: uuid('donor_id')
+      .notNull()
+      .references(() => donors.id),
+    tokenHash: varchar('token_hash', { length: 255 }).notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('access_tokens_donor_id_idx').on(table.donorId),
+    index('access_tokens_expires_at_idx').on(table.expiresAt),
+    index('access_tokens_revoked_at_idx').on(table.revokedAt),
+  ],
+);
 
 export const playerInventory = pgTable(
   'player_inventory',
@@ -231,6 +245,8 @@ export const gameEvents = pgTable(
   (table) => [
     index('game_events_aquarium_id_id_idx').on(table.aquariumId, table.id),
     index('game_events_event_type_created_at_idx').on(table.eventType, table.createdAt),
+    index('game_events_created_at_idx').on(table.createdAt),
+    index('game_events_fish_id_id_idx').on(table.fishId, table.id),
   ],
 );
 
@@ -263,5 +279,8 @@ export const endowmentLookups = pgTable(
     latencyMs: integer('latency_ms').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('endowment_lookups_created_at_idx').on(table.createdAt)],
+  (table) => [
+    index('endowment_lookups_created_at_idx').on(table.createdAt),
+    index('endowment_lookups_outcome_id_idx').on(table.outcome, table.id),
+  ],
 );

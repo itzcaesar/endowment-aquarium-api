@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Sql } from 'postgres';
 import { z } from 'zod';
@@ -23,7 +25,7 @@ import {
   webhookListQuerySchema,
 } from './admin-schemas.js';
 import { AdminService } from './admin-service.js';
-import { toCsv } from './csv.js';
+import { CSV_BOM, csvLine } from './csv.js';
 
 interface AdminRouteOptions {
   sql: Sql | null;
@@ -36,17 +38,25 @@ const idParams = z.object({ id: z.uuid() });
 const hidden = { schema: { hide: true } };
 // Writes get a tighter per-IP budget than the dashboard's read polling.
 const writeLimit = { ...hidden, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } };
+const exportLimit = { ...hidden, config: { rateLimit: { max: 5, timeWindow: '1 minute' } } };
 
-/** Reads every page so exports are complete, not silently capped. */
-async function collectAll<T>(
-  fetchPage: (page: number) => Promise<{ items: T[]; pageCount: number }>,
-): Promise<T[]> {
-  const items: T[] = [];
-  for (let page = 1; ; page += 1) {
-    const result = await fetchPage(page);
-    items.push(...result.items);
-    if (page >= result.pageCount) return items;
+async function* streamCsvRows<T>(
+  headers: string[],
+  batches: AsyncIterable<T[]>,
+  mapRow: (row: T) => unknown[],
+  onComplete: (rowCount: number) => Promise<void>,
+): AsyncGenerator<string> {
+  yield `${CSV_BOM}${csvLine(headers)}`;
+  let count = 0;
+  for await (const batch of batches) {
+    let chunk = '';
+    for (const row of batch) {
+      chunk += csvLine(mapRow(row));
+      count += 1;
+    }
+    if (chunk) yield chunk;
   }
+  await onComplete(count);
 }
 
 export async function registerAdminRoutes(
@@ -124,8 +134,8 @@ export async function registerAdminRoutes(
     return successEnvelope(request.id, { items: await admin.fishHistory(id(request)) });
   });
 
-  // Exports the full dataset including sensitive donor fields; recorded in the audit log.
-  app.get('/api/v1/admin/export/:kind', writeLimit, async (request, reply) => {
+  // Streams full datasets with keyset pagination; recorded in the audit log.
+  app.get('/api/v1/admin/export/:kind', exportLimit, async (request, reply) => {
     const admin = guard(request);
     const { kind } = parseInput(
       z.object({
@@ -134,16 +144,15 @@ export async function registerAdminRoutes(
       request.params,
     );
     const stamp = new Date().toISOString().slice(0, 10);
-    let csv: string;
-    let count: number;
+    const requestActor = actor(request);
+    const onComplete = (rows: number) =>
+      admin.recordAudit(requestActor, `export.${kind.replace('.csv', '')}`, 'export', kind, {
+        rows,
+      });
+
+    let stream: AsyncGenerator<string>;
     if (kind === 'donors.csv') {
-      const page = {
-        items: await collectAll((p) =>
-          admin.listDonors({ page: p, pageSize: 1_000, source: 'all', sort: 'newest' }),
-        ),
-      };
-      count = page.items.length;
-      csv = toCsv(
+      stream = streamCsvRows(
         [
           'id',
           'external_id',
@@ -165,7 +174,8 @@ export async function registerAdminRoutes(
           'created_at',
           'updated_at',
         ],
-        page.items.map((d) => [
+        admin.exportDonors(),
+        (d) => [
           d.id,
           d.externalId,
           d.nik,
@@ -185,20 +195,12 @@ export async function registerAdminRoutes(
           d.lastSyncedAt,
           d.createdAt,
           d.updatedAt,
-        ]),
+        ],
+        onComplete,
       );
     } else if (kind === 'fish.csv') {
       const now = new Date();
-      const page = {
-        items: await collectAll((p) =>
-          admin.listFish(
-            { page: p, pageSize: 1_000, status: 'all', source: 'all', mood: 'all' },
-            now,
-          ),
-        ),
-      };
-      count = page.items.length;
-      csv = toCsv(
+      stream = streamCsvRows(
         [
           'id',
           'aquarium_id',
@@ -225,7 +227,8 @@ export async function registerAdminRoutes(
           'created_at',
           'updated_at',
         ],
-        page.items.map((f) => [
+        admin.exportFish(now),
+        (f) => [
           f.id,
           f.aquariumId,
           f.publicSlug,
@@ -250,14 +253,11 @@ export async function registerAdminRoutes(
           f.donor.email,
           f.createdAt,
           f.updatedAt,
-        ]),
+        ],
+        onComplete,
       );
     } else if (kind === 'donations.csv') {
-      const items = await collectAll((p) =>
-        admin.listDonations({ page: p, pageSize: 1_000, status: 'all', source: 'all' }),
-      );
-      count = items.length;
-      csv = toCsv(
+      stream = streamCsvRows(
         [
           'id',
           'donor_id',
@@ -275,7 +275,8 @@ export async function registerAdminRoutes(
           'created_at',
           'updated_at',
         ],
-        items.map((r) => [
+        admin.exportDonations(),
+        (r) => [
           r.id,
           r.donorId,
           r.donorExternalId,
@@ -291,14 +292,11 @@ export async function registerAdminRoutes(
           r.donatedAt,
           r.createdAt,
           r.updatedAt,
-        ]),
+        ],
+        onComplete,
       );
     } else if (kind === 'webhooks.csv') {
-      const items = await collectAll((p) =>
-        admin.listWebhooks({ page: p, pageSize: 1_000, status: 'all' }),
-      );
-      count = items.length;
-      csv = toCsv(
+      stream = streamCsvRows(
         [
           'id',
           'source',
@@ -312,7 +310,8 @@ export async function registerAdminRoutes(
           'received_at',
           'processed_at',
         ],
-        items.map((w) => [
+        admin.exportWebhooks(),
+        (w) => [
           w.id,
           w.source,
           w.externalEventId,
@@ -324,12 +323,11 @@ export async function registerAdminRoutes(
           JSON.stringify(w.payload),
           w.receivedAt,
           w.processedAt,
-        ]),
+        ],
+        onComplete,
       );
     } else {
-      const items = await collectAll((p) => admin.listAudit({ page: p, pageSize: 1_000 }));
-      count = items.length;
-      csv = toCsv(
+      stream = streamCsvRows(
         [
           'id',
           'action',
@@ -340,7 +338,8 @@ export async function registerAdminRoutes(
           'actor',
           'created_at',
         ],
-        items.map((entry) => [
+        admin.exportAudit(),
+        (entry) => [
           entry.id,
           entry.action,
           entry.targetType,
@@ -349,19 +348,18 @@ export async function registerAdminRoutes(
           entry.reason,
           entry.actorIp,
           entry.createdAt,
-        ]),
+        ],
+        onComplete,
       );
     }
-    await admin.recordAudit(actor(request), `export.${kind.replace('.csv', '')}`, 'export', kind, {
-      rows: count,
-    });
+
     reply
       .header('content-type', 'text/csv; charset=utf-8')
       .header(
         'content-disposition',
         `attachment; filename="aquarium-${kind.replace('.csv', '')}-${stamp}.csv"`,
       );
-    return csv;
+    return reply.send(Readable.from(stream));
   });
 
   app.get('/api/v1/admin/donors', hidden, async (request) => {

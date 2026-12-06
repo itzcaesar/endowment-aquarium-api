@@ -3,7 +3,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildQuery, type AdminClient } from '../api';
 import { numberFormat, relativeTime, rupiahFormat } from '../i18n';
 import type { AdminCatalog, AdminDonor, DonorFilters, Paginated } from '../types';
-import { CopyButton, Pagination, TierTag } from './UiPrimitives';
+import {
+  CopyButton,
+  Pagination,
+  SearchIcon,
+  TableSkeleton,
+  TierTag,
+  useSlashFocus,
+} from './UiPrimitives';
 
 const DEFAULT_FILTERS: DonorFilters = {
   search: '',
@@ -38,6 +45,9 @@ export function DonorsTab({
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const reqSeqRef = useRef(0);
+
+  useSlashFocus(searchRef);
 
   useEffect(() => {
     setSearchInput(filters.search);
@@ -53,22 +63,8 @@ export function DonorsTab({
     return () => clearTimeout(handle);
   }, [searchInput, filters, onChangeFilters]);
 
-  useEffect(() => {
-    const onSlash = (e: KeyboardEvent) => {
-      if (
-        e.key === '/' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
-        e.preventDefault();
-        searchRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onSlash);
-    return () => window.removeEventListener('keydown', onSlash);
-  }, []);
-
   const fetchDonors = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -83,13 +79,15 @@ export function DonorsTab({
           sort: filters.sort,
         })}`,
       );
+      if (seq !== reqSeqRef.current) return;
       setData(res);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       if ((err as { code?: string }).code !== 'UNAUTHORIZED') {
         setError(err instanceof Error ? err.message : 'Failed to load donors');
       }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }, [client, page, filters]);
 
@@ -97,11 +95,11 @@ export function DonorsTab({
     void fetchDonors();
   }, [fetchDonors, refreshSignal]);
 
-  const hasCustomFilters =
-    filters.search !== '' ||
-    filters.tier !== '' ||
-    filters.source !== 'all' ||
-    filters.sort !== 'newest';
+  const activeFilterCount =
+    (filters.search !== '' ? 1 : 0) +
+    (filters.tier !== '' ? 1 : 0) +
+    (filters.source !== 'all' ? 1 : 0) +
+    (filters.sort !== 'newest' ? 1 : 0);
 
   return (
     <div className="card">
@@ -138,14 +136,20 @@ export function DonorsTab({
       </header>
 
       <div className="filters">
-        <input
-          ref={searchRef}
-          type="search"
-          aria-label="Search donors"
-          placeholder="Search name, NIK, email, external ID, or slug (press /)"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-        />
+        <div className="search-field">
+          <SearchIcon className="search-icon" />
+          <input
+            ref={searchRef}
+            type="search"
+            aria-label="Search donors"
+            placeholder="Search name, NIK, email, external ID, or slug"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+          <kbd className="kbd" aria-hidden="true">
+            /
+          </kbd>
+        </div>
         <div className="segmented" role="group" aria-label="Source">
           {(
             [
@@ -196,7 +200,7 @@ export function DonorsTab({
           <option value="points_desc">Sort: Most points</option>
           <option value="synced_desc">Sort: Recently synced</option>
         </select>
-        {hasCustomFilters && (
+        {activeFilterCount > 0 && (
           <button
             type="button"
             className="ghost small"
@@ -206,16 +210,22 @@ export function DonorsTab({
               onChangeFilters(DEFAULT_FILTERS);
             }}
           >
-            Reset
+            Reset ({activeFilterCount})
           </button>
         )}
       </div>
 
-      <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite">
+      <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite" aria-busy={loading}>
+        {loading && data && <div className="table-progress" aria-hidden="true" />}
         {error ? (
-          <p className="error">{error}</p>
+          <div className="error-state" role="alert">
+            <p className="error">{error}</p>
+            <button type="button" className="secondary small" onClick={() => void fetchDonors()}>
+              Retry
+            </button>
+          </div>
         ) : !data ? (
-          <p className="empty">Loading donors…</p>
+          <TableSkeleton columns={9} rows={6} />
         ) : (
           <>
             <div className="table-wrap">
@@ -252,9 +262,16 @@ export function DonorsTab({
                         key={donor.id}
                         className="clickable"
                         tabIndex={0}
-                        onClick={() => onOpenDonor(donor.id)}
+                        onClick={() => {
+                          if (window.getSelection()?.toString().trim()) return;
+                          onOpenDonor(donor.id);
+                        }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') onOpenDonor(donor.id);
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onOpenDonor(donor.id);
+                          }
                         }}
                       >
                         <td>

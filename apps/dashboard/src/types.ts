@@ -118,7 +118,7 @@ export interface AdminFish {
 }
 
 export interface FishHistoryItem {
-  kind: 'game' | 'admin';
+  kind: 'game' | 'game-event' | 'admin';
   type: string;
   details: Record<string, unknown>;
   reason?: string | null;

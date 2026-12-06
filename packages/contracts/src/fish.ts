@@ -5,6 +5,18 @@ export const accessoryCodes = ['NONE', 'TELU_CAP', 'GRADUATION_HAT'] as const;
 export const fishMoodCodes = ['happy', 'neutral', 'hungry'] as const;
 export const tierCodes = ['COMMON', 'RARE', 'EPIC', 'LEGENDARY'] as const;
 
+export const accessoryCatalogPrices: Record<string, number> = {
+  TELU_CAP: 100,
+  GRADUATION_HAT: 250,
+};
+export const MIN_CUSTOM_ACCESSORY_COST = 1;
+
+export function resolveAccessoryCost(accessoryCode: string, suppliedCost: number): number {
+  const catalogPrice = accessoryCatalogPrices[accessoryCode];
+  if (catalogPrice !== undefined) return catalogPrice;
+  return Math.max(MIN_CUSTOM_ACCESSORY_COST, suppliedCost);
+}
+
 export const hexColorSchema = z
   .string()
   .regex(/^#[0-9A-Fa-f]{6}$/, 'Warna harus berformat HEX, contoh #00E5FF')

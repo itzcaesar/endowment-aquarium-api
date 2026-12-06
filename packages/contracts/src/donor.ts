@@ -38,33 +38,14 @@ const ownedAccessoryCodeSchema = z
 
 export const inventoryUpdateInputSchema = z
   .object({
-    points: z.number().int().min(0).max(1_000_000_000).optional(),
-    pointsDelta: z.number().int().min(-1_000_000).max(1_000_000).optional(),
-    ownedAccessories: z.array(ownedAccessoryCodeSchema).max(100).optional(),
-    addAccessories: z.array(ownedAccessoryCodeSchema).max(50).optional(),
+    pointsDelta: z.number().int().min(-1_000_000).max(-1),
   })
-  .strict()
-  .refine(
-    (value) => !(value.points !== undefined && value.pointsDelta !== undefined),
-    'Gunakan points atau pointsDelta, bukan keduanya sekaligus',
-  )
-  .refine(
-    (value) => !(value.ownedAccessories !== undefined && value.addAccessories !== undefined),
-    'Gunakan ownedAccessories atau addAccessories, bukan keduanya sekaligus',
-  )
-  .refine(
-    (value) =>
-      value.points !== undefined ||
-      value.pointsDelta !== undefined ||
-      value.ownedAccessories !== undefined ||
-      value.addAccessories !== undefined,
-    'Minimal satu field inventory harus dikirim',
-  );
+  .strict();
 
 export const inventoryPurchaseInputSchema = z
   .object({
     accessoryCode: ownedAccessoryCodeSchema,
-    cost: z.number().int().min(0).max(1_000_000_000),
+    cost: z.number().int().positive().max(1_000_000_000),
   })
   .strict();
 

@@ -395,6 +395,15 @@ export const errorExamples = {
       }),
     },
   ],
+  accessoryNotOwned: [
+    {
+      name: 'accessoryNotOwned',
+      summary: 'Player does not own the requested accessory',
+      value: errorEnvelope('req_123', 'ACCESSORY_NOT_OWNED', 'Aksesoris belum dimiliki', {
+        accessoryCode: 'TELU_CAP',
+      }),
+    },
+  ],
   databaseUnavailable: [
     {
       name: 'databaseUnavailable',

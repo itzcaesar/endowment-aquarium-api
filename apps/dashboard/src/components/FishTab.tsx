@@ -11,7 +11,10 @@ import {
   FishGlyph,
   HungerMeter,
   Pagination,
+  SearchIcon,
+  TableSkeleton,
   TierTag,
+  useSlashFocus,
 } from './UiPrimitives';
 
 const DEFAULT_FILTERS: FishFilters = {
@@ -52,6 +55,9 @@ export function FishTab({
   const [batchReason, setBatchReason] = useState('');
   const [batchBusy, setBatchBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const reqSeqRef = useRef(0);
+
+  useSlashFocus(searchRef);
 
   useEffect(() => {
     setSearchInput(filters.search);
@@ -68,22 +74,8 @@ export function FishTab({
     return () => clearTimeout(handle);
   }, [searchInput, filters, onChangeFilters]);
 
-  useEffect(() => {
-    const onSlash = (e: KeyboardEvent) => {
-      if (
-        e.key === '/' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
-        e.preventDefault();
-        searchRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onSlash);
-    return () => window.removeEventListener('keydown', onSlash);
-  }, []);
-
   const fetchFish = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -100,13 +92,15 @@ export function FishTab({
           mood: filters.mood,
         })}`,
       );
+      if (seq !== reqSeqRef.current) return;
       setData(res);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       if ((err as { code?: string }).code !== 'UNAUTHORIZED') {
         setError(err instanceof Error ? err.message : 'Failed to load fish');
       }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }, [client, page, filters]);
 
@@ -163,13 +157,13 @@ export function FishTab({
     }
   }
 
-  const hasCustomFilters =
-    filters.search !== '' ||
-    filters.tier !== '' ||
-    filters.species !== '' ||
-    filters.status !== 'active' ||
-    filters.source !== 'all' ||
-    filters.mood !== 'all';
+  const activeFilterCount =
+    (filters.search !== '' ? 1 : 0) +
+    (filters.tier !== '' ? 1 : 0) +
+    (filters.species !== '' ? 1 : 0) +
+    (filters.status !== 'active' ? 1 : 0) +
+    (filters.source !== 'all' ? 1 : 0) +
+    (filters.mood !== 'all' ? 1 : 0);
 
   return (
     <div className="card">
@@ -206,14 +200,20 @@ export function FishTab({
       </header>
 
       <div className="filters">
-        <input
-          ref={searchRef}
-          type="search"
-          aria-label="Search fish"
-          placeholder="Search name, NIK, email, slug or fish ID (press /)"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-        />
+        <div className="search-field">
+          <SearchIcon className="search-icon" />
+          <input
+            ref={searchRef}
+            type="search"
+            aria-label="Search fish"
+            placeholder="Search name, NIK, email, slug or fish ID"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+          <kbd className="kbd" aria-hidden="true">
+            /
+          </kbd>
+        </div>
         <select
           aria-label="Tier"
           value={filters.tier}
@@ -282,7 +282,7 @@ export function FishTab({
           <option value="neutral">Neutral (30–69%)</option>
           <option value="happy">Happy (70%+)</option>
         </select>
-        {hasCustomFilters && (
+        {activeFilterCount > 0 && (
           <button
             type="button"
             className="ghost small"
@@ -292,7 +292,7 @@ export function FishTab({
               onChangeFilters(DEFAULT_FILTERS);
             }}
           >
-            Reset
+            Reset ({activeFilterCount})
           </button>
         )}
       </div>
@@ -346,11 +346,17 @@ export function FishTab({
         </div>
       )}
 
-      <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite">
+      <div className={`results ${loading ? 'loading' : ''}`} aria-live="polite" aria-busy={loading}>
+        {loading && data && <div className="table-progress" aria-hidden="true" />}
         {error ? (
-          <p className="error">{error}</p>
+          <div className="error-state" role="alert">
+            <p className="error">{error}</p>
+            <button type="button" className="secondary small" onClick={() => void fetchFish()}>
+              Retry
+            </button>
+          </div>
         ) : !data ? (
-          <p className="empty">Loading fish…</p>
+          <TableSkeleton columns={9} rows={6} />
         ) : (
           <>
             <div className="table-wrap">
@@ -388,9 +394,16 @@ export function FishTab({
                         key={fish.id}
                         className="clickable"
                         tabIndex={0}
-                        onClick={() => onOpenFish(fish.id)}
+                        onClick={() => {
+                          if (window.getSelection()?.toString().trim()) return;
+                          onOpenFish(fish.id);
+                        }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') onOpenFish(fish.id);
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onOpenFish(fish.id);
+                          }
                         }}
                       >
                         <td className="check-col" onClick={(e) => e.stopPropagation()}>

@@ -45,6 +45,8 @@ const mockDonationSchema = z.object({
   delivery: deliverySchema.nullable(),
 });
 
+const SAFE_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
 function publicRecord(record: ReturnType<MockStore['create']>) {
   return {
     donationId: record.donationId,
@@ -69,7 +71,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     bodyLimit: 1_048_576,
     genReqId: (request) => {
       const supplied = request.headers['x-request-id'];
-      return typeof supplied === 'string' && supplied.length > 0 ? supplied : randomUUID();
+      return typeof supplied === 'string' && SAFE_REQUEST_ID.test(supplied)
+        ? supplied
+        : randomUUID();
     },
   });
   app.addContentTypeParser(
@@ -96,6 +100,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             'x-endowment-timestamp': timestamp,
           },
           body: rawBody,
+          signal: AbortSignal.timeout(10_000),
         });
         const responseBody = (await response.json().catch(() => null)) as unknown;
         return { statusCode: response.status, responseBody };
@@ -123,8 +128,21 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     },
   });
   await app.register(swaggerUi, { routePrefix: '/docs' });
+  app.addHook('onRequest', async (request) => {
+    if (
+      options.config.nodeEnv === 'production' &&
+      request.url.startsWith('/mock/v1/') &&
+      !request.url.startsWith('/mock/v1/health') &&
+      !isAuthorizedTicket(request.headers, options.config.endowmentApiTicket)
+    ) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Ticket Endowment tidak valid');
+    }
+  });
   app.addHook('onSend', async (request, reply) => {
     reply.header('x-request-id', request.id);
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('referrer-policy', 'no-referrer');
   });
   app.setNotFoundHandler((request, reply) =>
     reply.code(404).send(errorEnvelope(request.id, 'ROUTE_NOT_FOUND', 'Route tidak ditemukan')),

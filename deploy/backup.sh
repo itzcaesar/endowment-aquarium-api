@@ -10,7 +10,7 @@ BACKUP_DIR="${BACKUP_DIR:-$HOME/backups}"
 KEEP_DAYS="${BACKUP_KEEP_DAYS:-14}"
 log() { logger -t endowment-backup "$*"; echo "$(date -Is) $*"; }
 
-DATABASE_URL="$(grep -E '^DATABASE_URL=' "$APP_DIR/.env" | head -1 | cut -d= -f2-)"
+DATABASE_URL="$(grep -E '^DATABASE_URL=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^(['\"])(.*)\1$/\2/")"
 if [[ -z "$DATABASE_URL" ]]; then
   log "ERROR: DATABASE_URL not found in $APP_DIR/.env"
   exit 1

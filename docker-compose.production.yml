@@ -20,7 +20,9 @@ services:
       ENDOWMENT_API_TICKET: ${ENDOWMENT_API_TICKET}
       ENDOWMENT_API_TIMEOUT_MS: ${ENDOWMENT_API_TIMEOUT_MS:-5000}
       ADMIN_DASHBOARD_TOKEN: ${ADMIN_DASHBOARD_TOKEN}
-      CORS_ORIGINS: ${CORS_ORIGINS:-https://endowment.itzcaesar.space,https://sutazusensei.github.io,http://localhost:8080,http://localhost:5173}
+      TRUST_PROXY: ${TRUST_PROXY:-127.0.0.1,::1}
+      ENABLE_API_DOCS: ${ENABLE_API_DOCS:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://endowment.itzcaesar.space,https://sutazusensei.github.io}
     ports: !reset []
     security_opt:
       - no-new-privileges:true
@@ -42,6 +44,7 @@ services:
           - endowment-game-api
 
   mock-endowment-api:
+    profiles: ['mock']
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -49,7 +52,7 @@ services:
       GAME_API_WEBHOOK_URL: http://game-api:3000/webhooks/v1/endowment
       ENDOWMENT_WEBHOOK_SECRET: ${ENDOWMENT_WEBHOOK_SECRET}
       ENDOWMENT_API_TICKET: ${ENDOWMENT_API_TICKET}
-      CORS_ORIGINS: ${CORS_ORIGINS:-https://endowment.itzcaesar.space,https://sutazusensei.github.io,http://localhost:8080,http://localhost:5173}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://endowment.itzcaesar.space,https://sutazusensei.github.io}
     ports: !reset []
     security_opt:
       - no-new-privileges:true

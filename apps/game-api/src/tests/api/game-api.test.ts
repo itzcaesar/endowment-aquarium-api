@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
 import { createApp } from '../../app.js';
+import { resetAdminAuthLimiter } from '../../modules/admin/admin-auth.js';
 import { hashAccessToken } from '../../modules/auth/token-service.js';
 import { createWebhookSignature } from '../../modules/webhooks/signature-service.js';
 import type { DonorDirectory, EndowmentDonor } from '../../modules/endowment/donor-directory.js';
@@ -152,6 +153,40 @@ describe('NIK login backed by the Endowment donor lookup', () => {
     expect(after.json().data.fish[0].tierCode).toBe('RARE');
     const pointsAfter = await app.inject({ method: 'GET', url: '/api/v1/me/inventory', headers });
     expect(pointsAfter.json().data.points).toBe(3_000);
+
+    // NIK donors default to private names in Big Aquarium until opted in.
+    const big = await app.inject({ method: 'GET', url: '/api/v1/big-aquarium?limit=15' });
+    expect(big.json().data.fish[0].donorDisplayName).toBe('Anonymous Donor');
+  });
+
+  it('enforces HMAC assertion on NIK login when authNikAssertionSecret is configured', async () => {
+    const secret = 'nik-assertion-secret-0123456789abcdef';
+    const guardedApp = await createApp({
+      config: { ...config, authNikAssertionSecret: secret },
+      store: new MemoryStore(),
+      donorDirectory: directory,
+    });
+    try {
+      const missing = await guardedApp.inject({
+        method: 'POST',
+        url: '/api/v1/auth/nik',
+        payload: { nik: '3171010101010004' },
+      });
+      expect(missing.statusCode).toBe(401);
+      expect(missing.json().error.code).toBe('INVALID_ASSERTION');
+
+      const ts = String(Math.floor(Date.now() / 1000));
+      const sig = createWebhookSignature('3171010101010004', ts, secret);
+      const ok = await guardedApp.inject({
+        method: 'POST',
+        url: '/api/v1/auth/nik',
+        headers: { 'x-endowment-assertion': `${ts}.${sig}` },
+        payload: { nik: '3171010101010004' },
+      });
+      expect(ok.statusCode).toBe(200);
+    } finally {
+      await guardedApp.close();
+    }
   });
 
   it('logs in donors below the COMMON threshold without giving them a fish', async () => {
@@ -243,6 +278,28 @@ describe('operations dashboard', () => {
       expect(data.stats.hourlyEvents.at(-1).count).toBe(1);
       expect(data.stats.recentEvents[0]).toMatchObject({ eventType: 'fish.created' });
       expect(data.stats.inventoryPoints).toBe(3_000);
+
+      // Brute-force protection locks out repeated invalid admin tokens.
+      resetAdminAuthLimiter();
+      for (let i = 0; i < 10; i += 1) {
+        expect(
+          (
+            await app.inject({
+              method: 'GET',
+              url: '/api/v1/admin/stats',
+              headers: { 'x-admin-token': 'wrong' },
+            })
+          ).statusCode,
+        ).toBe(401);
+      }
+      const lockedOut = await app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/stats',
+        headers: { 'x-admin-token': adminToken },
+      });
+      expect(lockedOut.statusCode).toBe(429);
+      expect(lockedOut.json().error.code).toBe('TOO_MANY_AUTH_ATTEMPTS');
+      resetAdminAuthLimiter();
     } finally {
       await app.close();
     }
@@ -327,6 +384,58 @@ describe('Game API HTTP contract', () => {
           ).not.toHaveLength(0);
         }
       }
+    }
+  });
+
+  it('hides OpenAPI and Scalar docs when enableApiDocs is false', async () => {
+    const noDocsApp = await createApp({
+      config: { ...config, enableApiDocs: false },
+      store: new MemoryStore(),
+    });
+    try {
+      expect((await noDocsApp.inject({ method: 'GET', url: '/docs/' })).statusCode).toBe(404);
+      expect((await noDocsApp.inject({ method: 'GET', url: '/openapi.json' })).statusCode).toBe(
+        404,
+      );
+    } finally {
+      await noDocsApp.close();
+    }
+  });
+
+  it('reconciles donor totals on donation webhooks and refunds', async () => {
+    const adminToken = 'admin-dashboard-token-0123456789abcdef';
+    const appWithAdmin = await createApp({
+      config: { ...config, adminDashboardToken: adminToken },
+      store: new MemoryStore(),
+    });
+    try {
+      const event = confirmedEvent({
+        data: { ...confirmedEvent().data, donationId: 'don-reconcile-1', amount: 1_000_000 },
+      });
+      expect((await webhookRequest(appWithAdmin, event, event.eventId)).statusCode).toBe(202);
+      const stats1 = await appWithAdmin.inject({
+        method: 'GET',
+        url: '/api/v1/admin/stats',
+        headers: { 'x-admin-token': adminToken },
+      });
+      expect(stats1.json().data.stats.totalDonationIdr).toBe(1_000_000);
+      expect(stats1.json().data.stats.inventoryPoints).toBe(100);
+
+      const refund = {
+        eventId: 'evt-reconcile-refund-1',
+        eventType: 'donation.refunded',
+        occurredAt: '2026-07-20T10:05:00.000Z',
+        data: { donationId: 'don-reconcile-1', status: 'REFUNDED' },
+      };
+      expect((await webhookRequest(appWithAdmin, refund, refund.eventId)).statusCode).toBe(202);
+      const stats2 = await appWithAdmin.inject({
+        method: 'GET',
+        url: '/api/v1/admin/stats',
+        headers: { 'x-admin-token': adminToken },
+      });
+      expect(stats2.json().data.stats.totalDonationIdr).toBe(0);
+    } finally {
+      await appWithAdmin.close();
     }
   });
 
@@ -426,6 +535,25 @@ describe('Game API HTTP contract', () => {
         })
       ).json().error.code,
     ).toBe('FEEDING_COOLDOWN_ACTIVE');
+    const unownedAppearance = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/me/fish/${fishId}/appearance`,
+      headers: { authorization: `Bearer ${rawToken}`, 'content-type': 'application/json' },
+      payload: { colorCode: 'OCEAN_BLUE', accessoryCode: 'TELU_CAP' },
+    });
+    expect(unownedAppearance.statusCode).toBe(403);
+    expect(unownedAppearance.json().error.code).toBe('ACCESSORY_NOT_OWNED');
+
+    const buyCap = await app.inject({
+      method: 'POST',
+      url: '/api/v1/me/inventory/purchase',
+      headers: { authorization: `Bearer ${rawToken}`, 'content-type': 'application/json' },
+      payload: { accessoryCode: 'TELU_CAP', cost: 1 },
+    });
+    expect(buyCap.statusCode).toBe(200);
+    // Server enforces catalog price (100) rather than trusting client-supplied cost (1).
+    expect(buyCap.json().data).toEqual({ points: 0, ownedAccessories: ['TELU_CAP'] });
+
     const appearance = await app.inject({
       method: 'PATCH',
       url: `/api/v1/me/fish/${fishId}/appearance`,
@@ -513,13 +641,37 @@ describe('Game API HTTP contract', () => {
         method: 'PATCH',
         url: '/api/v1/me/inventory',
         headers,
-        payload: { pointsDelta: -50, addAccessories: ['SUNGLASSES'] },
+        payload: { pointsDelta: -50 },
       });
       expect(patched.statusCode).toBe(200);
       expect(patched.json().data).toEqual({
         points: 2_700,
-        ownedAccessories: ['PIRATE_HAT', 'SUNGLASSES'],
+        ownedAccessories: ['PIRATE_HAT'],
       });
+
+      const zeroCostPurchase = await authedApp.inject({
+        method: 'POST',
+        url: '/api/v1/me/inventory/purchase',
+        headers,
+        payload: { accessoryCode: 'FREE_CROWN', cost: 0 },
+      });
+      expect(zeroCostPurchase.statusCode).toBe(400);
+
+      const mintPointsAttempt = await authedApp.inject({
+        method: 'PATCH',
+        url: '/api/v1/me/inventory',
+        headers,
+        payload: { pointsDelta: 500 },
+      });
+      expect(mintPointsAttempt.statusCode).toBe(400);
+
+      const grantAccessoryAttempt = await authedApp.inject({
+        method: 'PATCH',
+        url: '/api/v1/me/inventory',
+        headers,
+        payload: { addAccessories: ['SUNGLASSES'] },
+      });
+      expect(grantAccessoryAttempt.statusCode).toBe(400);
 
       const aquarium = await authedApp.inject({
         method: 'GET',
@@ -555,6 +707,7 @@ describe('Game API HTTP contract', () => {
       expect(badReqId.statusCode).toBe(200);
       expect(badReqId.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
       expect(badReqId.headers['x-content-type-options']).toBe('nosniff');
+      expect(badReqId.headers['x-frame-options']).toBe('DENY');
       expect(badReqId.headers['referrer-policy']).toBe('no-referrer');
 
       const overflowPoints = await authedApp.inject({

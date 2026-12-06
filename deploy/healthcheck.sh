@@ -4,7 +4,7 @@
 # The public HTTPS check only logs, since nginx/TLS/DNS problems are not fixed by a restart.
 set -uo pipefail
 
-LOCAL_URL="${LOCAL_HEALTH_URL:-http://127.0.0.1:3100/api/v1/health}"
+LOCAL_URL="${LOCAL_HEALTH_URL:-http://127.0.0.1:3000/api/v1/health}"
 PUBLIC_URL="${PUBLIC_HEALTH_URL:-https://endowment.itzcaesar.space/api/v1/health}"
 SERVICE="${HEALTH_SERVICE:-endowment-aquarium-api}"
 STATE="${HEALTH_STATE_FILE:-$HOME/.cache/endowment-healthcheck.failures}"
