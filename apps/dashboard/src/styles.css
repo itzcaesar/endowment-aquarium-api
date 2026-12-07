@@ -9,7 +9,7 @@
 :root {
   color-scheme: light;
   --bg: #eef2f7;
-  --bg-elevated: rgba(255, 255, 255, 0.82);
+  --bg-elevated: rgba(255, 255, 255, 0.74);
   --bg-grouped: #ffffff;
   --bg-fill: rgba(118, 125, 138, 0.1);
   --bg-fill-strong: rgba(118, 125, 138, 0.18);
@@ -85,7 +85,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --bg: #07080b;
-  --bg-elevated: rgba(20, 24, 34, 0.82);
+  --bg-elevated: rgba(18, 22, 32, 0.74);
   --bg-grouped: #1c1c1e;
   --bg-fill: rgba(120, 120, 128, 0.18);
   --bg-fill-strong: rgba(120, 120, 128, 0.28);
@@ -786,19 +786,21 @@ input[type='range'] {
   left: 0;
   opacity: 0;
   will-change: transform, opacity;
-  filter: drop-shadow(0 8px 18px rgba(14, 165, 233, 0.16));
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  filter: drop-shadow(0 8px 18px rgba(14, 165, 233, 0.22));
 }
 
 :root[data-theme='dark'] .sea-swimmer {
-  filter: drop-shadow(0 10px 22px rgba(56, 189, 248, 0.22));
+  filter: drop-shadow(0 10px 22px rgba(56, 189, 248, 0.28));
 }
 
 .sea-swimmer.is-ltr {
-  animation: swim-ltr linear infinite;
+  animation-name: swim-ltr;
 }
 
 .sea-swimmer.is-rtl {
-  animation: swim-rtl linear infinite;
+  animation-name: swim-rtl;
 }
 
 .fish-flip {
@@ -808,43 +810,42 @@ input[type='range'] {
 .fin-wag {
   transform-box: fill-box;
   transform-origin: right center;
-  animation: fin-flutter 1.9s ease-in-out infinite alternate;
+  animation: fin-flutter 1.6s ease-in-out infinite alternate;
+}
+
+.swimmer-school {
+  top: 11%;
+  --swim-bob: -8px;
 }
 
 .swimmer-whale {
   top: 22%;
-  animation-duration: 46s;
-  animation-delay: -11s;
   --swim-bob: -14px;
-  opacity: 0.42;
 }
 
 .swimmer-angel {
-  top: 41%;
-  animation-duration: 34s;
-  animation-delay: -21s;
+  top: 38%;
   --swim-bob: 16px;
+}
+
+.swimmer-tang {
+  top: 50%;
+  --swim-bob: -10px;
 }
 
 .swimmer-manta {
   top: 63%;
-  animation-duration: 40s;
-  animation-delay: -6s;
   --swim-bob: -18px;
 }
 
 .swimmer-clown {
-  top: 79%;
-  animation-duration: 29s;
-  animation-delay: -14s;
-  --swim-bob: 10px;
+  top: 77%;
+  --swim-bob: 12px;
 }
 
-.swimmer-school {
-  top: 13%;
-  animation-duration: 26s;
-  animation-delay: -18s;
-  --swim-bob: -8px;
+.swimmer-puffer {
+  top: 86%;
+  --swim-bob: -9px;
 }
 
 .sea-bubbles {
@@ -3187,42 +3188,42 @@ td.wrap {
 
 @keyframes swim-ltr {
   0% {
-    transform: translate3d(-18vw, 0, 0);
+    transform: translate3d(-16vw, 0, 0);
     opacity: 0;
   }
-  7% {
-    opacity: 0.56;
+  6% {
+    opacity: 0.84;
   }
   50% {
     transform: translate3d(50vw, var(--swim-bob, -12px), 0);
-    opacity: 0.62;
+    opacity: 0.9;
   }
-  93% {
-    opacity: 0.56;
+  94% {
+    opacity: 0.84;
   }
   100% {
-    transform: translate3d(118vw, 0, 0);
+    transform: translate3d(116vw, 0, 0);
     opacity: 0;
   }
 }
 
 @keyframes swim-rtl {
   0% {
-    transform: translate3d(118vw, 0, 0);
+    transform: translate3d(116vw, 0, 0);
     opacity: 0;
   }
-  7% {
-    opacity: 0.56;
+  6% {
+    opacity: 0.84;
   }
   50% {
     transform: translate3d(48vw, var(--swim-bob, 12px), 0);
-    opacity: 0.62;
+    opacity: 0.9;
   }
-  93% {
-    opacity: 0.56;
+  94% {
+    opacity: 0.84;
   }
   100% {
-    transform: translate3d(-18vw, 0, 0);
+    transform: translate3d(-16vw, 0, 0);
     opacity: 0;
   }
 }

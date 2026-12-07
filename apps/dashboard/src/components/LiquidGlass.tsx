@@ -209,6 +209,57 @@ function ClownfishSvg() {
   );
 }
 
+function BlueTangSvg() {
+  return (
+    <svg width="74" height="44" viewBox="0 0 74 44" fill="none" className="fish-svg">
+      <defs>
+        <linearGradient id="bt-body" x1="12" y1="8" x2="66" y2="34" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#1D4ED8" />
+          <stop offset="55%" stopColor="#2563EB" />
+          <stop offset="100%" stopColor="#38BDF8" />
+        </linearGradient>
+      </defs>
+      <g className="fin-wag">
+        <path d="M18 22 L4 11 C8 18 8 26 4 33 Z" fill="#FACC15" />
+      </g>
+      <path d="M28 11 C38 6 52 7 62 15 C52 13 38 14 28 11 Z" fill="#1E40AF" />
+      <path
+        d="M15 22 C24 10 46 8 64 17 C68 19 69 21 69 22 C69 23.5 67 25.5 63 27.5 C46 35 24 33 15 22 Z"
+        fill="url(#bt-body)"
+      />
+      <path d="M27 21 C34 15 47 15 55 19 C49 24 37 25 27 21 Z" fill="#0F172A" opacity="0.72" />
+      <path d="M40 25 C36 29 31 30 28 28 C31 24 36 24 40 25 Z" fill="#FDE047" opacity="0.88" />
+      <circle cx="59" cy="20" r="2.3" fill="#0F172A" />
+      <circle cx="59.7" cy="19.3" r="0.8" fill="#FFFFFF" />
+    </svg>
+  );
+}
+
+function PufferfishSvg() {
+  return (
+    <svg width="58" height="46" viewBox="0 0 58 46" fill="none" className="fish-svg">
+      <defs>
+        <radialGradient id="pf-body" cx="0.6" cy="0.4" r="0.65">
+          <stop offset="0%" stopColor="#FEF08A" />
+          <stop offset="60%" stopColor="#FBBF24" />
+          <stop offset="100%" stopColor="#D97706" />
+        </radialGradient>
+      </defs>
+      <g className="fin-wag">
+        <path d="M14 23 L4 16 C6 20 6 26 4 30 Z" fill="#F59E0B" opacity="0.88" />
+      </g>
+      <path d="M25 9 C28 4 34 5 35 10 Z" fill="#FCD34D" opacity="0.85" />
+      <ellipse cx="32" cy="23" rx="18" ry="15" fill="url(#pf-body)" />
+      <ellipse cx="34" cy="30" rx="13" ry="6.5" fill="#FEF9C3" opacity="0.72" />
+      <circle cx="24" cy="18" r="1.4" fill="#92400E" opacity="0.45" />
+      <circle cx="31" cy="15" r="1.6" fill="#92400E" opacity="0.4" />
+      <circle cx="27" cy="24" r="1.3" fill="#92400E" opacity="0.38" />
+      <circle cx="43" cy="20" r="2.7" fill="#0F172A" />
+      <circle cx="43.8" cy="19.1" r="1" fill="#FFFFFF" />
+    </svg>
+  );
+}
+
 function TetraSchoolSvg() {
   return (
     <svg width="112" height="54" viewBox="0 0 112 54" fill="none" className="fish-svg">
@@ -289,24 +340,51 @@ export function OceanBackdrop() {
       </div>
 
       <div className="sea-swimmers">
-        <div className="sea-swimmer is-ltr swimmer-whale">
+        <div
+          className="sea-swimmer is-ltr swimmer-school"
+          style={{ animationDuration: '20s', animationDelay: '-4s' }}
+        >
+          <TetraSchoolSvg />
+        </div>
+        <div
+          className="sea-swimmer is-ltr swimmer-whale"
+          style={{ animationDuration: '34s', animationDelay: '-11s' }}
+        >
           <GoldenWhaleSvg />
         </div>
-        <div className="sea-swimmer is-rtl swimmer-angel">
+        <div
+          className="sea-swimmer is-rtl swimmer-angel"
+          style={{ animationDuration: '26s', animationDelay: '-17s' }}
+        >
           <div className="fish-flip">
             <AngelfishSvg />
           </div>
         </div>
-        <div className="sea-swimmer is-ltr swimmer-manta">
+        <div
+          className="sea-swimmer is-ltr swimmer-tang"
+          style={{ animationDuration: '24s', animationDelay: '-9s' }}
+        >
+          <BlueTangSvg />
+        </div>
+        <div
+          className="sea-swimmer is-ltr swimmer-manta"
+          style={{ animationDuration: '30s', animationDelay: '-20s' }}
+        >
           <MantaRaySvg />
         </div>
-        <div className="sea-swimmer is-rtl swimmer-clown">
+        <div
+          className="sea-swimmer is-rtl swimmer-clown"
+          style={{ animationDuration: '22s', animationDelay: '-6s' }}
+        >
           <div className="fish-flip">
             <ClownfishSvg />
           </div>
         </div>
-        <div className="sea-swimmer is-ltr swimmer-school">
-          <TetraSchoolSvg />
+        <div
+          className="sea-swimmer is-ltr swimmer-puffer"
+          style={{ animationDuration: '28s', animationDelay: '-14s' }}
+        >
+          <PufferfishSvg />
         </div>
       </div>
 
