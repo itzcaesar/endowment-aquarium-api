@@ -775,6 +775,78 @@ input[type='range'] {
   --jelly-sway: 18px;
 }
 
+/* Detailed unidirectional aquatic swimmers (always nose-first, never flipped backwards) */
+.sea-swimmers {
+  position: absolute;
+  inset: 0;
+}
+
+.sea-swimmer {
+  position: absolute;
+  left: 0;
+  opacity: 0;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 8px 18px rgba(14, 165, 233, 0.16));
+}
+
+:root[data-theme='dark'] .sea-swimmer {
+  filter: drop-shadow(0 10px 22px rgba(56, 189, 248, 0.22));
+}
+
+.sea-swimmer.is-ltr {
+  animation: swim-ltr linear infinite;
+}
+
+.sea-swimmer.is-rtl {
+  animation: swim-rtl linear infinite;
+}
+
+.fish-flip {
+  transform: scaleX(-1);
+}
+
+.fin-wag {
+  transform-box: fill-box;
+  transform-origin: right center;
+  animation: fin-flutter 1.9s ease-in-out infinite alternate;
+}
+
+.swimmer-whale {
+  top: 22%;
+  animation-duration: 46s;
+  animation-delay: -11s;
+  --swim-bob: -14px;
+  opacity: 0.42;
+}
+
+.swimmer-angel {
+  top: 41%;
+  animation-duration: 34s;
+  animation-delay: -21s;
+  --swim-bob: 16px;
+}
+
+.swimmer-manta {
+  top: 63%;
+  animation-duration: 40s;
+  animation-delay: -6s;
+  --swim-bob: -18px;
+}
+
+.swimmer-clown {
+  top: 79%;
+  animation-duration: 29s;
+  animation-delay: -14s;
+  --swim-bob: 10px;
+}
+
+.swimmer-school {
+  top: 13%;
+  animation-duration: 26s;
+  animation-delay: -18s;
+  --swim-bob: -8px;
+}
+
 .sea-bubbles {
   position: absolute;
   inset: 0;
@@ -3113,6 +3185,57 @@ td.wrap {
   }
 }
 
+@keyframes swim-ltr {
+  0% {
+    transform: translate3d(-18vw, 0, 0);
+    opacity: 0;
+  }
+  7% {
+    opacity: 0.56;
+  }
+  50% {
+    transform: translate3d(50vw, var(--swim-bob, -12px), 0);
+    opacity: 0.62;
+  }
+  93% {
+    opacity: 0.56;
+  }
+  100% {
+    transform: translate3d(118vw, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes swim-rtl {
+  0% {
+    transform: translate3d(118vw, 0, 0);
+    opacity: 0;
+  }
+  7% {
+    opacity: 0.56;
+  }
+  50% {
+    transform: translate3d(48vw, var(--swim-bob, 12px), 0);
+    opacity: 0.62;
+  }
+  93% {
+    opacity: 0.56;
+  }
+  100% {
+    transform: translate3d(-18vw, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes fin-flutter {
+  0% {
+    transform: rotate(-5deg) scaleX(0.95);
+  }
+  100% {
+    transform: rotate(6deg) scaleX(1.03);
+  }
+}
+
 @media (max-width: 768px) {
   .topbar-inner {
     flex-wrap: nowrap;
@@ -3230,7 +3353,9 @@ td.wrap {
 
   .sea-bubbles .sea-bubble:nth-child(n + 7),
   .sea-plankton .sea-spore:nth-child(n + 7),
-  .sea-jellies .sea-jelly:nth-child(n + 2) {
+  .sea-jellies .sea-jelly:nth-child(n + 2),
+  .swimmer-angel,
+  .swimmer-school {
     display: none;
   }
 
@@ -3486,7 +3611,8 @@ td.wrap {
 
   .sea-bubbles,
   .sea-plankton,
-  .sea-jellies {
+  .sea-jellies,
+  .sea-swimmers {
     display: none;
   }
 
