@@ -9,7 +9,7 @@
 :root {
   color-scheme: light;
   --bg: #eef2f7;
-  --bg-elevated: rgba(255, 255, 255, 0.88);
+  --bg-elevated: rgba(255, 255, 255, 0.82);
   --bg-grouped: #ffffff;
   --bg-fill: rgba(118, 125, 138, 0.1);
   --bg-fill-strong: rgba(118, 125, 138, 0.18);
@@ -85,7 +85,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --bg: #07080b;
-  --bg-elevated: rgba(28, 29, 34, 0.9);
+  --bg-elevated: rgba(20, 24, 34, 0.82);
   --bg-grouped: #1c1c1e;
   --bg-fill: rgba(120, 120, 128, 0.18);
   --bg-fill-strong: rgba(120, 120, 128, 0.28);
@@ -564,34 +564,69 @@ input[type='range'] {
   overflow: hidden;
   contain: strict;
   background:
-    radial-gradient(80% 52% at 22% -8%, rgba(14, 165, 233, 0.18) 0%, transparent 72%),
-    radial-gradient(64% 46% at 82% -6%, rgba(0, 122, 255, 0.13) 0%, transparent 72%),
-    linear-gradient(180deg, rgba(214, 238, 252, 0.5) 0%, rgba(238, 242, 247, 0) 60%);
+    radial-gradient(85% 55% at 18% -10%, rgba(14, 165, 233, 0.24) 0%, transparent 70%),
+    radial-gradient(70% 50% at 84% -6%, rgba(0, 122, 255, 0.18) 0%, transparent 72%),
+    radial-gradient(60% 40% at 50% 104%, rgba(6, 182, 212, 0.14) 0%, transparent 70%),
+    linear-gradient(
+      180deg,
+      rgba(206, 236, 254, 0.62) 0%,
+      rgba(232, 243, 252, 0.22) 55%,
+      rgba(219, 238, 250, 0.35) 100%
+    );
 }
 
 :root[data-theme='dark'] .ocean-backdrop {
   background:
-    radial-gradient(82% 52% at 20% -8%, rgba(14, 165, 233, 0.2) 0%, transparent 70%),
-    radial-gradient(68% 46% at 84% -6%, rgba(59, 130, 246, 0.16) 0%, transparent 72%),
-    linear-gradient(180deg, rgba(8, 28, 52, 0.55) 0%, rgba(7, 8, 11, 0) 68%);
+    radial-gradient(88% 54% at 18% -8%, rgba(14, 165, 233, 0.28) 0%, transparent 68%),
+    radial-gradient(72% 48% at 84% -6%, rgba(37, 99, 235, 0.22) 0%, transparent 72%),
+    radial-gradient(68% 44% at 50% 106%, rgba(6, 182, 212, 0.14) 0%, transparent 70%),
+    linear-gradient(
+      180deg,
+      rgba(7, 32, 62, 0.72) 0%,
+      rgba(7, 16, 30, 0.32) 55%,
+      rgba(6, 10, 18, 0) 100%
+    );
+}
+
+.sea-surface-shimmer {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 36%;
+  background: radial-gradient(
+    75% 85% at 50% 0%,
+    rgba(125, 211, 252, 0.22) 0%,
+    rgba(56, 189, 248, 0.08) 48%,
+    transparent 80%
+  );
+  will-change: transform, opacity;
+  animation: surface-breathe 9s ease-in-out infinite alternate;
+}
+
+:root[data-theme='dark'] .sea-surface-shimmer {
+  background: radial-gradient(
+    78% 88% at 50% 0%,
+    rgba(56, 189, 248, 0.2) 0%,
+    rgba(14, 165, 233, 0.08) 46%,
+    transparent 82%
+  );
 }
 
 .sea-caustics {
   position: absolute;
   inset: -12% -10% auto;
-  height: 70%;
+  height: 78%;
 }
 
 .sea-ray {
   position: absolute;
   top: -10%;
-  width: 24%;
-  height: 115%;
+  width: 22%;
+  height: 118%;
   transform-origin: top center;
   background: linear-gradient(
     180deg,
-    rgba(56, 189, 248, 0.11) 0%,
-    rgba(0, 122, 255, 0.04) 48%,
+    rgba(56, 189, 248, 0.15) 0%,
+    rgba(14, 165, 233, 0.06) 48%,
     transparent 100%
   );
   will-change: transform, opacity;
@@ -600,27 +635,144 @@ input[type='range'] {
 :root[data-theme='dark'] .sea-ray {
   background: linear-gradient(
     180deg,
-    rgba(56, 189, 248, 0.14) 0%,
-    rgba(59, 130, 246, 0.05) 52%,
+    rgba(56, 189, 248, 0.18) 0%,
+    rgba(59, 130, 246, 0.065) 52%,
     transparent 100%
   );
 }
 
 .sea-ray.ray-1 {
-  left: 10%;
-  animation: caustic-sway 19s ease-in-out infinite alternate;
+  left: 4%;
+  width: 19%;
+  animation: caustic-sway 18s ease-in-out infinite alternate;
 }
 
 .sea-ray.ray-2 {
-  left: 42%;
-  width: 28%;
-  animation: caustic-sway 24s ease-in-out -7s infinite alternate-reverse;
+  left: 26%;
+  width: 24%;
+  animation: caustic-sway 23s ease-in-out -6s infinite alternate-reverse;
 }
 
 .sea-ray.ray-3 {
-  left: 72%;
-  width: 20%;
-  animation: caustic-sway 21s ease-in-out -11s infinite alternate;
+  left: 49%;
+  width: 21%;
+  animation: caustic-sway 20s ease-in-out -10s infinite alternate;
+}
+
+.sea-ray.ray-4 {
+  left: 69%;
+  width: 18%;
+  animation: caustic-sway 25s ease-in-out -4s infinite alternate-reverse;
+}
+
+.sea-ray.ray-5 {
+  left: 84%;
+  width: 17%;
+  animation: caustic-sway 17s ease-in-out -8s infinite alternate;
+}
+
+.sea-plankton {
+  position: absolute;
+  inset: 0;
+}
+
+.sea-spore {
+  position: absolute;
+  border-radius: 50%;
+  will-change: transform, opacity;
+  animation: plankton-float ease-in-out infinite alternate;
+}
+
+.sea-spore.is-aqua {
+  background: rgba(14, 165, 233, 0.55);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+}
+
+.sea-spore.is-teal {
+  background: rgba(20, 184, 166, 0.52);
+  box-shadow: 0 0 10px rgba(45, 212, 191, 0.42);
+}
+
+.sea-spore.is-gold {
+  background: rgba(245, 158, 11, 0.48);
+  box-shadow: 0 0 9px rgba(251, 191, 36, 0.42);
+}
+
+:root[data-theme='dark'] .sea-spore.is-aqua {
+  background: rgba(125, 211, 252, 0.72);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.65);
+}
+
+:root[data-theme='dark'] .sea-spore.is-teal {
+  background: rgba(94, 234, 212, 0.72);
+  box-shadow: 0 0 12px rgba(45, 212, 191, 0.65);
+}
+
+:root[data-theme='dark'] .sea-spore.is-gold {
+  background: rgba(253, 224, 71, 0.65);
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.55);
+}
+
+.sea-jellies {
+  position: absolute;
+  inset: 0;
+}
+
+.sea-jelly {
+  position: absolute;
+  bottom: -110px;
+  will-change: transform, opacity;
+  animation: jelly-drift linear infinite;
+}
+
+.sea-jelly .jelly-bell {
+  fill: rgba(14, 165, 233, 0.18);
+  stroke: rgba(2, 132, 199, 0.34);
+  stroke-width: 1.4;
+}
+
+.sea-jelly .jelly-core {
+  fill: rgba(56, 189, 248, 0.22);
+}
+
+.sea-jelly .jelly-tentacle {
+  stroke: rgba(2, 132, 199, 0.28);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+}
+
+:root[data-theme='dark'] .sea-jelly .jelly-bell {
+  fill: rgba(56, 189, 248, 0.18);
+  stroke: rgba(125, 211, 252, 0.42);
+}
+
+:root[data-theme='dark'] .sea-jelly .jelly-core {
+  fill: rgba(165, 243, 252, 0.3);
+}
+
+:root[data-theme='dark'] .sea-jelly .jelly-tentacle {
+  stroke: rgba(103, 232, 249, 0.34);
+}
+
+.sea-jelly.jelly-1 {
+  left: 4%;
+  animation-duration: 38s;
+  animation-delay: -9s;
+  --jelly-sway: 26px;
+}
+
+.sea-jelly.jelly-2 {
+  right: 5%;
+  animation-duration: 46s;
+  animation-delay: -24s;
+  --jelly-sway: -22px;
+}
+
+.sea-jelly.jelly-3 {
+  left: 82%;
+  animation-duration: 42s;
+  animation-delay: -16s;
+  --jelly-sway: 18px;
 }
 
 .sea-bubbles {
@@ -634,11 +786,11 @@ input[type='range'] {
   border-radius: 50%;
   background: radial-gradient(
     circle at 30% 30%,
-    rgba(255, 255, 255, 0.85) 0%,
-    rgba(56, 189, 248, 0.28) 55%,
-    rgba(0, 122, 255, 0.12) 100%
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(56, 189, 248, 0.34) 55%,
+    rgba(0, 122, 255, 0.16) 100%
   );
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.72);
   will-change: transform, opacity;
   animation: bubble-rise linear infinite;
 }
@@ -646,11 +798,73 @@ input[type='range'] {
 :root[data-theme='dark'] .sea-bubble {
   background: radial-gradient(
     circle at 30% 30%,
-    rgba(224, 242, 254, 0.65) 0%,
-    rgba(56, 189, 248, 0.22) 60%,
+    rgba(224, 242, 254, 0.78) 0%,
+    rgba(56, 189, 248, 0.28) 60%,
     transparent 100%
   );
-  box-shadow: inset 0 0 0 0.5px rgba(125, 211, 252, 0.35);
+  box-shadow: inset 0 0 0 0.75px rgba(125, 211, 252, 0.45);
+}
+
+.sea-floor-flora {
+  position: absolute;
+  inset: auto 0 0;
+  height: 320px;
+}
+
+.sea-kelp {
+  position: absolute;
+  bottom: 0;
+  width: clamp(160px, 19vw, 270px);
+  height: 300px;
+  transform-origin: bottom center;
+}
+
+.sea-kelp.kelp-left {
+  left: -18px;
+}
+
+.sea-kelp.kelp-right {
+  right: -18px;
+}
+
+.sea-kelp .kelp-blade {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+}
+
+.sea-kelp .blade-back {
+  fill: rgba(13, 148, 136, 0.11);
+  animation: kelp-sway 9s ease-in-out infinite alternate;
+}
+
+.sea-kelp .blade-mid {
+  fill: rgba(2, 132, 199, 0.14);
+  animation: kelp-sway 7.5s ease-in-out -2.4s infinite alternate-reverse;
+}
+
+.sea-kelp .blade-front {
+  fill: rgba(6, 182, 212, 0.15);
+  animation: kelp-sway 6.5s ease-in-out -1.2s infinite alternate;
+}
+
+.sea-kelp .coral-branch {
+  fill: rgba(244, 114, 182, 0.14);
+}
+
+:root[data-theme='dark'] .sea-kelp .blade-back {
+  fill: rgba(20, 184, 166, 0.15);
+}
+
+:root[data-theme='dark'] .sea-kelp .blade-mid {
+  fill: rgba(14, 165, 233, 0.17);
+}
+
+:root[data-theme='dark'] .sea-kelp .blade-front {
+  fill: rgba(34, 211, 238, 0.17);
+}
+
+:root[data-theme='dark'] .sea-kelp .coral-branch {
+  fill: rgba(251, 113, 133, 0.16);
 }
 
 .sea-floor-wave {
@@ -659,26 +873,26 @@ input[type='range'] {
   right: 0;
   bottom: -4px;
   width: 112%;
-  height: 150px;
+  height: 170px;
   margin-left: -6%;
   will-change: transform;
   animation: wave-drift 20s ease-in-out infinite alternate;
 }
 
 .sea-floor-wave .wave-back {
-  fill: rgba(2, 132, 199, 0.045);
+  fill: rgba(2, 132, 199, 0.08);
 }
 
 .sea-floor-wave .wave-front {
-  fill: rgba(0, 122, 255, 0.055);
+  fill: rgba(0, 122, 255, 0.1);
 }
 
 :root[data-theme='dark'] .sea-floor-wave .wave-back {
-  fill: rgba(14, 165, 233, 0.07);
+  fill: rgba(14, 165, 233, 0.11);
 }
 
 :root[data-theme='dark'] .sea-floor-wave .wave-front {
-  fill: rgba(37, 99, 235, 0.085);
+  fill: rgba(37, 99, 235, 0.14);
 }
 
 .liquid-glass-surface {
@@ -2843,6 +3057,62 @@ td.wrap {
   }
 }
 
+@keyframes surface-breathe {
+  0% {
+    transform: translate3d(-2%, -2%, 0) scale(1);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(2%, 0, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes plankton-float {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.85);
+    opacity: 0.28;
+  }
+  50% {
+    transform: translate3d(10px, -14px, 0) scale(1.2);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(-8px, -26px, 0) scale(0.95);
+    opacity: 0.4;
+  }
+}
+
+@keyframes jelly-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.94);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate3d(var(--jelly-sway, 20px), -55vh, 0) scale(1.04, 0.92);
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translate3d(calc(var(--jelly-sway, 20px) * -0.5), -116vh, 0) scale(0.96, 1.03);
+    opacity: 0;
+  }
+}
+
+@keyframes kelp-sway {
+  0% {
+    transform: rotate(-3.5deg) skewX(-1.5deg);
+  }
+  100% {
+    transform: rotate(3.8deg) skewX(1.5deg);
+  }
+}
+
 @media (max-width: 768px) {
   .topbar-inner {
     flex-wrap: nowrap;
@@ -2958,8 +3228,15 @@ td.wrap {
     max-width: 100%;
   }
 
-  .sea-bubbles .sea-bubble:nth-child(n + 6) {
+  .sea-bubbles .sea-bubble:nth-child(n + 7),
+  .sea-plankton .sea-spore:nth-child(n + 7),
+  .sea-jellies .sea-jelly:nth-child(n + 2) {
     display: none;
+  }
+
+  .sea-kelp {
+    height: 210px;
+    width: 145px;
   }
 
   .mobile-bottom-dock .glass-capsule::before,
@@ -3207,7 +3484,9 @@ td.wrap {
     scroll-behavior: auto !important;
   }
 
-  .sea-bubbles {
+  .sea-bubbles,
+  .sea-plankton,
+  .sea-jellies {
     display: none;
   }
 
