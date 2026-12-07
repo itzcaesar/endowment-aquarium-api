@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildQuery, type AdminClient } from '../api';
 import { dateTimeFormat, relativeTime, rupiahFormat } from '../i18n';
-import type { AdminDonation, DonationFilters, Paginated } from '../types';
+import type { AdminDonation, DonationFilters, Lang, Paginated } from '../types';
 import {
   CopyButton,
+  DownloadIcon,
+  NavIcon,
   Pagination,
   SearchIcon,
   TableSkeleton,
@@ -21,6 +23,8 @@ const DEFAULT_FILTERS: DonationFilters = {
 export function DonationsTab({
   client,
   filters,
+  lang,
+  t,
   refreshSignal,
   onChangeFilters,
   onOpenDonor,
@@ -28,6 +32,8 @@ export function DonationsTab({
 }: {
   client: AdminClient;
   filters: DonationFilters;
+  lang: Lang;
+  t: (key: string) => string;
   refreshSignal: number;
   onChangeFilters: (next: DonationFilters) => void;
   onOpenDonor: (donorId: string) => void;
@@ -98,11 +104,11 @@ export function DonationsTab({
     <div className="card">
       <header className="card-head">
         <div>
-          <h3>Donations ledger</h3>
-          <p className="muted">
-            Every confirmed and refunded donation across NIK syncs and webhooks. Click a row to open
-            the donor profile.
-          </p>
+          <h3 className="card-title-row">
+            <NavIcon tab="donations" className="card-title-icon" />
+            <span>{t('donationsTitle')}</span>
+          </h3>
+          <p className="muted">{t('donationsSub')}</p>
         </div>
         <button
           type="button"
@@ -112,7 +118,7 @@ export function DonationsTab({
             setExporting(true);
             try {
               await client.downloadCsv('donations.csv');
-              onToast('Donations CSV downloaded (recorded in audit log)');
+              onToast(t('exportDone'));
             } catch (err) {
               onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
             } finally {
@@ -120,7 +126,8 @@ export function DonationsTab({
             }
           }}
         >
-          {exporting ? 'Exporting…' : 'Export CSV'}
+          <DownloadIcon />
+          <span>{exporting ? t('exporting') : t('exportCsv')}</span>
         </button>
       </header>
 
@@ -130,8 +137,8 @@ export function DonationsTab({
           <input
             ref={searchRef}
             type="search"
-            aria-label="Search donations"
-            placeholder="Search donation ref, donor name, NIK, email, or external ID"
+            aria-label={t('donationsTitle')}
+            placeholder={t('donationsSearchPlaceholder')}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
@@ -139,12 +146,12 @@ export function DonationsTab({
             /
           </kbd>
         </div>
-        <div className="segmented" role="group" aria-label="Donation status">
+        <div className="segmented" role="group" aria-label={t('colStatus')}>
           {(
             [
-              ['all', 'All'],
-              ['confirmed', 'Confirmed'],
-              ['refunded', 'Refunded'],
+              ['all', t('all')],
+              ['confirmed', t('confirmedLabel')],
+              ['refunded', t('refunded')],
             ] as const
           ).map(([val, label]) => (
             <button
@@ -162,7 +169,7 @@ export function DonationsTab({
           ))}
         </div>
         <select
-          aria-label="Source"
+          aria-label={t('colSource')}
           value={filters.source}
           onChange={(e) => {
             setPage(1);
@@ -172,9 +179,9 @@ export function DonationsTab({
             });
           }}
         >
-          <option value="all">All donor types</option>
-          <option value="nik">NIK linked</option>
-          <option value="webhook">Webhook only</option>
+          <option value="all">{t('allDonorTypes')}</option>
+          <option value="nik">{t('nikLinked')}</option>
+          <option value="webhook">{t('webhookOnly')}</option>
         </select>
         {activeFilterCount > 0 && (
           <button
@@ -186,7 +193,7 @@ export function DonationsTab({
               onChangeFilters(DEFAULT_FILTERS);
             }}
           >
-            Reset ({activeFilterCount})
+            {t('reset')} ({activeFilterCount})
           </button>
         )}
       </div>
@@ -197,7 +204,7 @@ export function DonationsTab({
           <div className="error-state" role="alert">
             <p className="error">{error}</p>
             <button type="button" className="secondary small" onClick={() => void fetchDonations()}>
-              Retry
+              {t('retry')}
             </button>
           </div>
         ) : !data ? (
@@ -208,22 +215,22 @@ export function DonationsTab({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Donated</th>
-                    <th scope="col">Donation Ref</th>
-                    <th scope="col">Donor</th>
-                    <th scope="col">Tier</th>
-                    <th scope="col">Source</th>
+                    <th scope="col">{t('colDonated')}</th>
+                    <th scope="col">{t('colDonationRef')}</th>
+                    <th scope="col">{t('colDonor')}</th>
+                    <th scope="col">{t('colTier')}</th>
+                    <th scope="col">{t('colSource')}</th>
                     <th scope="col" className="num">
-                      Amount
+                      {t('colAmount')}
                     </th>
-                    <th scope="col">Status</th>
+                    <th scope="col">{t('colStatus')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="empty">
-                        No donations match these filters.
+                        {t('noDonationsMatch')}
                       </td>
                     </tr>
                   ) : (
@@ -244,33 +251,41 @@ export function DonationsTab({
                           }
                         }}
                       >
-                        <td title={dateTimeFormat.format(new Date(item.donatedAt))}>
-                          {relativeTime(item.donatedAt)}
+                        <td
+                          data-label={t('colDonated')}
+                          title={dateTimeFormat.format(new Date(item.donatedAt))}
+                        >
+                          {relativeTime(item.donatedAt, lang)}
                         </td>
-                        <td className="mono">
+                        <td data-label={t('colDonationRef')} className="mono">
                           {item.externalDonationId}
                           <CopyButton
                             value={item.externalDonationId}
+                            t={t}
                             onCopied={(msg) => onToast(msg)}
                           />
                         </td>
-                        <td>
-                          <strong>{item.donorName ?? 'Anonymous donor'}</strong>
+                        <td data-label={t('colDonor')}>
+                          <strong>{item.donorName ?? t('anonymousDonor')}</strong>
                           <div className="muted mono">
                             {item.donorNik ?? item.donorEmail ?? item.donorExternalId ?? '—'}
                           </div>
                         </td>
-                        <td>
-                          <TierTag code={item.donorTierCode} />
+                        <td data-label={t('colTier')}>
+                          <TierTag code={item.donorTierCode} t={t} />
                         </td>
-                        <td className="mono">{item.source}</td>
-                        <td className="num">{rupiahFormat.format(item.amount)}</td>
-                        <td>
+                        <td data-label={t('colSource')} className="mono">
+                          {item.source}
+                        </td>
+                        <td data-label={t('colAmount')} className="num">
+                          {rupiahFormat.format(item.amount)}
+                        </td>
+                        <td data-label={t('colStatus')}>
                           <span
                             className={`pill-tag ${item.status === 'confirmed' ? 'is-good' : 'is-critical'}`}
                           >
                             <span className="dot" aria-hidden="true" />
-                            {item.status === 'confirmed' ? 'Confirmed' : 'Refunded'}
+                            {item.status === 'confirmed' ? t('confirmedLabel') : t('refunded')}
                           </span>
                         </td>
                       </tr>
@@ -284,6 +299,7 @@ export function DonationsTab({
               pageSize={data.pageSize}
               total={data.total}
               pageCount={data.pageCount}
+              t={t}
               onChange={setPage}
             />
           </>

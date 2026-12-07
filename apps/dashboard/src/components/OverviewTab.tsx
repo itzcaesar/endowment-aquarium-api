@@ -4,6 +4,7 @@ import {
   TIER_LABELS,
   compactFormat,
   compactRupiah,
+  dayFormat,
   formatDuration,
   numberFormat,
   relativeTime,
@@ -17,10 +18,31 @@ import type {
   DonorFilters,
   FishFilters,
   HealthStatus,
+  Lang,
+  StatsWindow,
   TabId,
   WebhookFilters,
 } from '../types';
-import { FishGlyph, HealthIcon, OverviewSkeleton, TierTag } from './UiPrimitives';
+import {
+  ActivityIcon,
+  AppleEmoji,
+  BoltIcon,
+  ClockIcon,
+  ColorDot,
+  HealthIcon,
+  LayersIcon,
+  NavIcon,
+  OverviewSkeleton,
+  RefreshIcon,
+  ServerIcon,
+  SparkleIcon,
+  SyncIcon,
+  TierTag,
+  WalletIcon,
+  accessoryEmojiCode,
+  speciesEmojiCode,
+  tierEmojiCode,
+} from './UiPrimitives';
 
 interface TooltipState {
   x: number;
@@ -60,9 +82,13 @@ function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
 
 function ActivityChart({
   hourly,
+  windowKind,
+  t,
   onTooltip,
 }: {
   hourly: Array<{ hour: string; count: number }>;
+  windowKind: StatsWindow;
+  t: (key: string) => string;
   onTooltip: (tip: TooltipState | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -100,7 +126,24 @@ function ActivityChart({
   const linePath = buildSmoothPath(pts);
   const areaPath = `${linePath} L${pts[pts.length - 1]!.x},${y(0)} L${pts[0]!.x},${y(0)} Z`;
   const last = hourly[hourly.length - 1]!;
-  const tickEvery = width < 480 ? 12 : 6;
+  const isDaily = windowKind !== '24h';
+  const tickEvery =
+    windowKind === '7d'
+      ? width < 420
+        ? 2
+        : 1
+      : windowKind === '30d'
+        ? width < 480
+          ? 10
+          : 5
+        : width < 480
+          ? 12
+          : 6;
+
+  function formatPointTick(iso: string, isLast: boolean) {
+    if (isLast) return t('nowLabel');
+    return isDaily ? dayFormat.format(new Date(iso)) : timeFormat.format(new Date(iso));
+  }
 
   function showAt(index: number, clientX?: number, clientY?: number) {
     const clamped = Math.max(0, Math.min(hourly.length - 1, index));
@@ -122,8 +165,10 @@ function ActivityChart({
       onTooltip({
         x: tx,
         y: ty,
-        value: `${numberFormat.format(point.count)} events`,
-        label: `${timeFormat.format(start)} – ${timeFormat.format(end)}`,
+        value: `${numberFormat.format(point.count)} ${t('eventsLabel').toLowerCase()}`,
+        label: isDaily
+          ? dayFormat.format(start)
+          : `${timeFormat.format(start)} – ${timeFormat.format(end)}`,
       });
     }
   }
@@ -174,7 +219,7 @@ function ActivityChart({
               textAnchor={i === hourly.length - 1 ? 'end' : 'middle'}
               className="axis-text"
             >
-              {i === hourly.length - 1 ? 'Now' : timeFormat.format(new Date(point.hour))}
+              {formatPointTick(point.hour, i === hourly.length - 1)}
             </text>
           );
         })}
@@ -278,6 +323,9 @@ function ActivityChart({
 export function OverviewTab({
   data,
   exhibition,
+  lang,
+  activityWindow,
+  onChangeWindow,
   t,
   onReloadExhibition,
   onNavigate,
@@ -285,6 +333,9 @@ export function OverviewTab({
 }: {
   data: DashboardStatsResponse | null;
   exhibition: BigAquariumResponse | null;
+  lang: Lang;
+  activityWindow: StatsWindow;
+  onChangeWindow: (window: StatsWindow) => void;
   t: (key: string) => string;
   onReloadExhibition: () => void;
   onNavigate: (
@@ -362,7 +413,7 @@ export function OverviewTab({
               <span className="health-title">Game API</span>
               <span className="health-status">{statusLabel('good')}</span>
               <span className="health-detail">
-                Up {formatDuration(data.uptimeSeconds)} · Node {data.service.node}
+                Up {formatDuration(data.uptimeSeconds, lang)} · Node {data.service.node}
               </span>
             </div>
           </article>
@@ -394,7 +445,7 @@ export function OverviewTab({
                   ? 'No latency samples yet'
                   : `p50 ${endowment.p50Ms} ms · p95 ${endowment.p95Ms} ms`}
                 {endowment.lastError
-                  ? ` · Err ${endowment.lastError.code} (${relativeTime(endowment.lastError.at)})`
+                  ? ` · Err ${endowment.lastError.code} (${relativeTime(endowment.lastError.at, lang)})`
                   : ''}
               </span>
             </div>
@@ -412,6 +463,8 @@ export function OverviewTab({
               {[
                 {
                   label: t('kpiEndowment'),
+                  tone: 'is-green',
+                  icon: <WalletIcon />,
                   display: compactRupiah(stats.totalDonationIdr || 0),
                   title: rupiahFormat.format(stats.totalDonationIdr || 0),
                   sub: `${numberFormat.format(stats.donations.confirmed)} ${t('confirmed')}`,
@@ -419,6 +472,8 @@ export function OverviewTab({
                 },
                 {
                   label: t('kpiDonors'),
+                  tone: 'is-blue',
+                  icon: <NavIcon tab="donors" />,
                   display: numberFormat.format(stats.donors.total),
                   title: numberFormat.format(stats.donors.total),
                   sub: `${numberFormat.format(stats.donors.nikSynced)} ${t('linkedByNik')}`,
@@ -426,6 +481,8 @@ export function OverviewTab({
                 },
                 {
                   label: t('kpiNikSyncs'),
+                  tone: 'is-sky',
+                  icon: <SyncIcon />,
                   display: numberFormat.format(stats.donors.syncedLast24h),
                   title: numberFormat.format(stats.donors.syncedLast24h),
                   sub: t('last24h'),
@@ -434,6 +491,8 @@ export function OverviewTab({
                 },
                 {
                   label: t('kpiActiveFish'),
+                  tone: 'is-indigo',
+                  icon: <NavIcon tab="fish" />,
                   display: numberFormat.format(
                     stats.fishByTier.reduce((sum, item) => sum + item.count, 0),
                   ),
@@ -443,6 +502,8 @@ export function OverviewTab({
                 },
                 {
                   label: t('kpiWebhooks'),
+                  tone: stats.webhooks.failed > 0 ? 'is-amber' : 'is-blue',
+                  icon: <BoltIcon />,
                   display: numberFormat.format(stats.webhooks.last24h),
                   title: numberFormat.format(stats.webhooks.last24h),
                   sub:
@@ -456,6 +517,8 @@ export function OverviewTab({
                 },
                 {
                   label: t('kpiPoints'),
+                  tone: 'is-purple',
+                  icon: <SparkleIcon />,
                   display:
                     stats.inventoryPoints >= 100_000
                       ? compactFormat.format(stats.inventoryPoints)
@@ -472,7 +535,12 @@ export function OverviewTab({
                   onClick={tile.onClick}
                 >
                   <div className="kpi-top">
-                    <span>{tile.label}</span>
+                    <span className="kpi-label-group">
+                      <span className={`kpi-icon-well ${tile.tone}`} aria-hidden="true">
+                        {tile.icon}
+                      </span>
+                      <span>{tile.label}</span>
+                    </span>
                     <span className="kpi-chevron" aria-hidden="true">
                       ›
                     </span>
@@ -490,34 +558,73 @@ export function OverviewTab({
             <article className="card">
               <header className="card-head">
                 <div>
-                  <h3>{t('gameActivity')}</h3>
-                  <p className="muted">{t('gameActivitySub')}</p>
+                  <h3 className="card-title-row">
+                    <ActivityIcon className="card-title-icon" />
+                    <span>{t('gameActivity')}</span>
+                  </h3>
+                  <p className="muted">
+                    {activityWindow === '24h'
+                      ? t('gameActivitySub24h')
+                      : activityWindow === '7d'
+                        ? t('gameActivitySub7d')
+                        : t('gameActivitySub30d')}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  className="secondary small"
-                  aria-expanded={showActivityTable}
-                  onClick={() => setShowActivityTable((v) => !v)}
-                >
-                  {showActivityTable ? t('hideTable') : t('showTable')}
-                </button>
+                <div className="actions">
+                  <div className="segmented" role="group" aria-label={t('gameActivity')}>
+                    {(['24h', '7d', '30d'] as const).map((win) => (
+                      <button
+                        key={win}
+                        type="button"
+                        className="seg-btn"
+                        aria-pressed={activityWindow === win}
+                        onClick={() => onChangeWindow(win)}
+                      >
+                        {win === '24h'
+                          ? t('window24h')
+                          : win === '7d'
+                            ? t('window7d')
+                            : t('window30d')}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary small"
+                    aria-expanded={showActivityTable}
+                    onClick={() => setShowActivityTable((v) => !v)}
+                  >
+                    {showActivityTable ? t('hideTable') : t('showTable')}
+                  </button>
+                </div>
               </header>
-              <ActivityChart hourly={stats.hourlyEvents} onTooltip={setTooltip} />
+              <ActivityChart
+                hourly={stats.hourlyEvents}
+                windowKind={activityWindow}
+                t={t}
+                onTooltip={setTooltip}
+              />
               {showActivityTable && (
                 <div className="table-wrap">
                   <table>
                     <thead>
                       <tr>
-                        <th scope="col">Hour starting</th>
+                        <th scope="col">
+                          {activityWindow === '24h' ? t('hourStarting') : t('dayLabel')}
+                        </th>
                         <th scope="col" className="num">
-                          Events
+                          {t('eventsLabel')}
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {[...stats.hourlyEvents].reverse().map((p) => (
                         <tr key={p.hour}>
-                          <td>{timeFormat.format(new Date(p.hour))}</td>
+                          <td>
+                            {activityWindow === '24h'
+                              ? timeFormat.format(new Date(p.hour))
+                              : dayFormat.format(new Date(p.hour))}
+                          </td>
                           <td className="num">{numberFormat.format(p.count)}</td>
                         </tr>
                       ))}
@@ -530,7 +637,10 @@ export function OverviewTab({
             <article className="card">
               <header className="card-head">
                 <div>
-                  <h3>{t('activeFishByTier')}</h3>
+                  <h3 className="card-title-row">
+                    <LayersIcon className="card-title-icon" />
+                    <span>{t('activeFishByTier')}</span>
+                  </h3>
                   <p className="muted">{t('activeFishByTierSub')}</p>
                 </div>
               </header>
@@ -549,6 +659,7 @@ export function OverviewTab({
                     >
                       <div className="tier-row-head">
                         <span className="tier-row-name">
+                          <AppleEmoji code={tierEmojiCode(tier.tierCode)} size={15} />
                           <span className="dot" aria-hidden="true" style={{ background: color }} />
                           <span>{TIER_LABELS[tier.tierCode] ?? tier.tierCode}</span>
                         </span>
@@ -575,15 +686,19 @@ export function OverviewTab({
         <article className="card">
           <header className="card-head">
             <div>
-              <h3>{t('bigAquariumTitle')}</h3>
+              <h3 className="card-title-row">
+                <AppleEmoji code={'\u2728'} size={17} />
+                <span>{t('bigAquariumTitle')}</span>
+              </h3>
               <p className="muted">
                 {exhibition
-                  ? `${exhibition.fish.length} featured fish · cursor #${exhibition.syncCursor} · refresh ${exhibition.refreshAfterSeconds}s`
+                  ? `${exhibition.fish.length} ${t('featuredFish')} · cursor #${exhibition.syncCursor} · refresh ${exhibition.refreshAfterSeconds}s`
                   : t('loadingExhibition')}
               </p>
             </div>
             <button type="button" className="secondary small" onClick={onReloadExhibition}>
-              {t('reloadPreview')}
+              <RefreshIcon />
+              <span>{t('reloadPreview')}</span>
             </button>
           </header>
           {exhibition && exhibition.fish.length === 0 ? (
@@ -600,13 +715,22 @@ export function OverviewTab({
                   <div className="exhibit-head">
                     <TierTag code={fish.tierCode} />
                     <span className="exhibit-fish-badge">
-                      <FishGlyph colorCode={fish.appearance.colorCode} />
+                      <AppleEmoji code={speciesEmojiCode(fish.speciesCode)} size={18} />
+                      <ColorDot colorCode={fish.appearance.colorCode} />
                       <span className="mono">{fish.speciesCode}</span>
                     </span>
                   </div>
                   <div className="exhibit-donor">{fish.donorDisplayName}</div>
                   <div className="exhibit-foot">
-                    <span className="mono">{fish.appearance.accessoryCode}</span>
+                    <span className="mono pill">
+                      {accessoryEmojiCode(fish.appearance.accessoryCode) && (
+                        <AppleEmoji
+                          code={accessoryEmojiCode(fish.appearance.accessoryCode)!}
+                          size={15}
+                        />
+                      )}
+                      <span>{fish.appearance.accessoryCode}</span>
+                    </span>
                     <span className="mono">{fish.id.slice(0, 8)}</span>
                   </div>
                 </button>
@@ -620,7 +744,10 @@ export function OverviewTab({
         <article className="card">
           <header className="card-head">
             <div>
-              <h3>{t('endowmentLookups')}</h3>
+              <h3 className="card-title-row">
+                <ServerIcon className="card-title-icon" />
+                <span>{t('endowmentLookups')}</span>
+              </h3>
               <p className="muted">{t('endowmentLookupsSub')}</p>
             </div>
           </header>
@@ -642,14 +769,14 @@ export function OverviewTab({
             <p className="empty">{t('noLookupsYet')}</p>
           ) : (
             <div className="table-wrap">
-              <table>
+              <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">When</th>
-                    <th scope="col">Result</th>
-                    <th scope="col">Code</th>
+                    <th scope="col">{t('colWhen')}</th>
+                    <th scope="col">{t('colResult')}</th>
+                    <th scope="col">{t('colCode')}</th>
                     <th scope="col" className="num">
-                      Latency
+                      {t('colLatency')}
                     </th>
                   </tr>
                 </thead>
@@ -669,15 +796,19 @@ export function OverviewTab({
                           : t('errors');
                     return (
                       <tr key={`${rec.at}-${idx}`}>
-                        <td>{relativeTime(rec.at)}</td>
-                        <td>
+                        <td data-label={t('colWhen')}>{relativeTime(rec.at, lang)}</td>
+                        <td data-label={t('colResult')}>
                           <span className={`pill-tag ${cls}`}>
                             <span className="dot" aria-hidden="true" />
                             {label}
                           </span>
                         </td>
-                        <td className="mono">{rec.code ?? '—'}</td>
-                        <td className="num">{numberFormat.format(rec.latencyMs)} ms</td>
+                        <td data-label={t('colCode')} className="mono">
+                          {rec.code ?? '—'}
+                        </td>
+                        <td data-label={t('colLatency')} className="num">
+                          {numberFormat.format(rec.latencyMs)} ms
+                        </td>
                       </tr>
                     );
                   })}
@@ -691,7 +822,10 @@ export function OverviewTab({
           <article className="card">
             <header className="card-head">
               <div>
-                <h3>{t('webhookPipeline')}</h3>
+                <h3 className="card-title-row">
+                  <BoltIcon className="card-title-icon" />
+                  <span>{t('webhookPipeline')}</span>
+                </h3>
                 <p className="muted">{t('webhookPipelineSub')}</p>
               </div>
               <button
@@ -785,7 +919,7 @@ export function OverviewTab({
             </div>
             <div className="mini-stats">
               {[
-                [t('confirmed'), numberFormat.format(stats.donations.confirmed)],
+                [t('confirmedLabel'), numberFormat.format(stats.donations.confirmed)],
                 [t('refunded'), numberFormat.format(stats.donations.refunded)],
                 [
                   t('refundRate'),
@@ -810,7 +944,10 @@ export function OverviewTab({
           <article className="card">
             <header className="card-head">
               <div>
-                <h3>{t('recentGameEvents')}</h3>
+                <h3 className="card-title-row">
+                  <ClockIcon className="card-title-icon" />
+                  <span>{t('recentGameEvents')}</span>
+                </h3>
                 <p className="muted">{t('recentGameEventsSub')}</p>
               </div>
             </header>
@@ -818,13 +955,13 @@ export function OverviewTab({
               <p className="empty">{t('noEventsYet')}</p>
             ) : (
               <div className="table-wrap">
-                <table>
+                <table className="data-table">
                   <thead>
                     <tr>
-                      <th scope="col">When</th>
-                      <th scope="col">Event</th>
-                      <th scope="col">Tier</th>
-                      <th scope="col">Aquarium</th>
+                      <th scope="col">{t('colWhen')}</th>
+                      <th scope="col">{t('colEvent')}</th>
+                      <th scope="col">{t('colTier')}</th>
+                      <th scope="col">{t('colAquarium')}</th>
                       <th scope="col" className="num">
                         #
                       </th>
@@ -833,12 +970,17 @@ export function OverviewTab({
                   <tbody>
                     {stats.recentEvents.map((ev) => (
                       <tr key={ev.id}>
-                        <td>
-                          {relativeTime(ev.createdAt)} · {timeFormat.format(new Date(ev.createdAt))}
+                        <td data-label={t('colWhen')}>
+                          {relativeTime(ev.createdAt, lang)} ·{' '}
+                          {timeFormat.format(new Date(ev.createdAt))}
                         </td>
-                        <td className="mono">{ev.eventType}</td>
-                        <td>{ev.tierCode ? <TierTag code={ev.tierCode} /> : '—'}</td>
-                        <td>
+                        <td data-label={t('colEvent')} className="mono">
+                          {ev.eventType}
+                        </td>
+                        <td data-label={t('colTier')}>
+                          {ev.tierCode ? <TierTag code={ev.tierCode} t={t} /> : '—'}
+                        </td>
+                        <td data-label={t('colAquarium')}>
                           <button
                             type="button"
                             className="link mono"
@@ -851,7 +993,9 @@ export function OverviewTab({
                             {ev.publicSlug}
                           </button>
                         </td>
-                        <td className="num">{ev.id}</td>
+                        <td data-label="#" className="num">
+                          {ev.id}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

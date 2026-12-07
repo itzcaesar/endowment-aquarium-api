@@ -3,6 +3,8 @@ export type HealthStatus = 'good' | 'warning' | 'critical' | 'unknown';
 export type Lang = 'en' | 'id';
 export type Theme = 'light' | 'dark';
 export type TabId = 'overview' | 'fish' | 'donors' | 'donations' | 'webhooks' | 'audit';
+export type StatsWindow = '24h' | '7d' | '30d';
+export type StreamStatus = 'live' | 'connecting' | 'off';
 
 export interface Paginated<T> {
   items: T[];
@@ -48,6 +50,7 @@ export interface DashboardStatsResponse {
     };
     inventoryPoints: number;
     totalDonationIdr: number;
+    activityWindow?: StatsWindow;
     hourlyEvents: Array<{ hour: string; count: number }>;
     recentEvents: Array<{
       id: number;

@@ -34,6 +34,23 @@ export function CloseIcon({ className }: { className?: string } = {}) {
   );
 }
 
+export function ChevronDownIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} width={14} height={14} className={className}>
+      <path d="m5.5 7.75 4.5 4.5 4.5-4.5" />
+    </svg>
+  );
+}
+
+export function ExternalLinkIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} width={13} height={13} className={className}>
+      <path d="M7 4.5h8.5V13" />
+      <path d="M15.5 4.5 5.5 14.5" />
+    </svg>
+  );
+}
+
 export function RefreshIcon({ className }: { className?: string } = {}) {
   return (
     <svg {...iconProps} className={className}>
@@ -102,6 +119,204 @@ export function CheckIcon({ className }: { className?: string } = {}) {
     <svg {...iconProps} width={13} height={13} className={className}>
       <path d="m4.5 10.5 3.5 3.5 7.5-8" />
     </svg>
+  );
+}
+
+export function WalletIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <rect x={2.6} y={4.5} width={14.8} height={11} rx={2.5} />
+      <path d="M12.5 8.5h4.9v3h-4.9a1.5 1.5 0 0 1 0-3Z" />
+    </svg>
+  );
+}
+
+export function SyncIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M15.8 7.5A6.2 6.2 0 0 0 5.3 5.8L3.8 7.3" />
+      <path d="M3.8 4v3.3h3.3" />
+      <path d="M4.2 12.5a6.2 6.2 0 0 0 10.5 1.7l1.5-1.5" />
+      <path d="M16.2 16v-3.3h-3.3" />
+    </svg>
+  );
+}
+
+export function BoltIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M11.2 2.5 4.8 11h4.8l-.8 6.5 6.4-8.5h-4.8l.8-6.5Z" />
+    </svg>
+  );
+}
+
+export function SparkleIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="m10 2.6 1.7 4.7 4.7 1.7-4.7 1.7-1.7 4.7-1.7-4.7-4.7-1.7 4.7-1.7L10 2.6Z" />
+    </svg>
+  );
+}
+
+export function ActivityIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M2.5 10.5h3l2.2-5 3.6 9 2.2-4h4" />
+    </svg>
+  );
+}
+
+export function LayersIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M10 3.2 3 7l7 3.8L17 7l-7-3.8Z" />
+      <path d="m3 10.5 7 3.8 7-3.8" />
+      <path d="m3 14 7 3.8 7-3.8" />
+    </svg>
+  );
+}
+
+export function ServerIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <rect x={3} y={3.5} width={14} height={5.2} rx={1.6} />
+      <rect x={3} y={11.3} width={14} height={5.2} rx={1.6} />
+      <circle cx={6} cy={6.1} r={0.8} fill="currentColor" stroke="none" />
+      <circle cx={6} cy={13.9} r={0.8} fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function ClockIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <circle cx={10} cy={10} r={6.8} />
+      <path d="M10 6.2v4.1l2.6 1.6" />
+    </svg>
+  );
+}
+
+export function DownloadIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M10 3.5v8.8" />
+      <path d="m6.5 9.2 3.5 3.5 3.5-3.5" />
+      <path d="M3.8 14.5v1a1.5 1.5 0 0 0 1.5 1.5h9.4a1.5 1.5 0 0 0 1.5-1.5v-1" />
+    </svg>
+  );
+}
+
+export function PlusIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M10 4.2v11.6" />
+      <path d="M4.2 10h11.6" />
+    </svg>
+  );
+}
+
+export function KeyIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <circle cx={6.8} cy={10} r={3.2} />
+      <path d="M10 10h7" />
+      <path d="M14.5 10v2.6" />
+      <path d="M17 10v2" />
+    </svg>
+  );
+}
+
+export function ShieldCheckIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M10 2.8 4 5.3v4.4c0 3.7 2.5 6.8 6 7.7 3.5-.9 6-4 6-7.7V5.3l-6-2.5Z" />
+      <path d="m7.5 10.2 1.8 1.8 3.5-3.6" />
+    </svg>
+  );
+}
+
+export function LogOutIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M8.5 3.5H5a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 5 16.5h3.5" />
+      <path d="M12.5 6.8 16.2 10l-3.7 3.2" />
+      <path d="M8 10h8" />
+    </svg>
+  );
+}
+
+export function SlidersIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <path d="M3.5 6h13M3.5 14h13" />
+      <circle cx={7.5} cy={6} r={1.8} fill="var(--bg-elevated)" />
+      <circle cx={12.5} cy={14} r={1.8} fill="var(--bg-elevated)" />
+    </svg>
+  );
+}
+
+export function LockIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg {...iconProps} className={className}>
+      <rect x={4.2} y={8.8} width={11.6} height={8} rx={2} />
+      <path d="M6.8 8.8V6.4a3.2 3.2 0 0 1 6.4 0v2.4" />
+    </svg>
+  );
+}
+
+const SPECIES_EMOJI: Record<string, string> = {
+  GUPPY: '\u{1F41F}',
+  CLOWNFISH: '\u{1F420}',
+  ANGELFISH: '\u{1F421}',
+  GOLDEN_WHALE: '\u{1F40B}',
+};
+
+const TIER_EMOJI: Record<string, string> = {
+  COMMON: '\u{1F41F}',
+  RARE: '\u{1F420}',
+  EPIC: '\u2728',
+  LEGENDARY: '\u{1F40B}',
+};
+
+const ACCESSORY_EMOJI: Record<string, string> = {
+  TELU_CAP: '\u{1F9E2}',
+  GRADUATION_HAT: '\u{1F393}',
+  DIES_NATALIS_CROWN: '\u{1F451}',
+};
+
+export function speciesEmojiCode(code: string): string {
+  return SPECIES_EMOJI[code] ?? '\u{1F41F}';
+}
+
+export function tierEmojiCode(code: string): string {
+  return TIER_EMOJI[code] ?? '\u{1F41F}';
+}
+
+export function accessoryEmojiCode(code: string): string | null {
+  return ACCESSORY_EMOJI[code] ?? null;
+}
+
+export function AppleEmoji({
+  code,
+  size = 16,
+  className = '',
+  label,
+}: {
+  code: string;
+  size?: number;
+  className?: string;
+  label?: string;
+}) {
+  return (
+    <span
+      role={label ? 'img' : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      className={className ? `apple-emoji ${className}` : 'apple-emoji'}
+      style={{ fontSize: `${size}px` }}
+    >
+      {code}
+    </span>
   );
 }
 
@@ -204,7 +419,7 @@ export function DrawerSkeleton() {
   );
 }
 
-export function NavIcon({ tab }: { tab: TabId }) {
+export function NavIcon({ tab, className }: { tab: TabId; className?: string }) {
   const props = {
     viewBox: '0 0 20 20',
     fill: 'none',
@@ -212,7 +427,7 @@ export function NavIcon({ tab }: { tab: TabId }) {
     strokeWidth: 1.6,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
-    className: 'nav-icon',
+    className: className ? `nav-icon ${className}` : 'nav-icon',
     'aria-hidden': true as const,
   };
 
@@ -316,17 +531,9 @@ export function HealthIcon({ status }: { status: HealthStatus }) {
   );
 }
 
-export function FishGlyph({ colorCode }: { colorCode: string }) {
+export function ColorDot({ colorCode }: { colorCode: string }) {
   const fill = colorCode.startsWith('#') ? colorCode : (NAMED_COLORS[colorCode] ?? '#8E8E93');
-  return (
-    <svg width={18} height={14} viewBox="0 0 22 16" fill="none" aria-hidden="true">
-      <path
-        d="M19.5 8C17 4.2 12.6 3 9 4.8L3.5 1.8L5.4 8L3.5 14.2L9 11.2C12.6 13 17 11.8 19.5 8Z"
-        fill={fill}
-      />
-      <circle cx={14.5} cy={7} r={1.2} fill="#FFFFFF" />
-    </svg>
-  );
+  return <span className="swatch" style={{ background: fill }} aria-hidden="true" />;
 }
 
 export function IosSwitch({
@@ -372,8 +579,8 @@ export function WebhookStatusPill({ status, t }: { status: string; t?: (key: str
   );
 }
 
-export function TierTag({ code }: { code: string | null }) {
-  if (!code) return <span className="muted">No tier</span>;
+export function TierTag({ code, t }: { code: string | null; t?: (key: string) => string }) {
+  if (!code) return <span className="muted">{t?.('noTier') ?? 'No tier'}</span>;
   return <span className={`tier-tag tier-${code.toLowerCase()}`}>{TIER_LABELS[code] ?? code}</span>;
 }
 
@@ -624,17 +831,23 @@ export function AccessoryControl({
 
 export function CopyButton({
   value,
-  label = 'Copy',
+  label,
+  copiedLabel,
   onCopied,
   onError,
+  t,
 }: {
   value: string;
   label?: string;
+  copiedLabel?: string;
   onCopied?: (message: string) => void;
   onError?: (message: string) => void;
+  t?: (key: string) => string;
 }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const copyText = label ?? t?.('copy') ?? 'Copy';
+  const copiedText = copiedLabel ?? t?.('copied') ?? 'Copied';
 
   useEffect(() => {
     return () => {
@@ -650,7 +863,7 @@ export function CopyButton({
     try {
       await window.navigator.clipboard.writeText(value);
       setCopied(true);
-      onCopied?.(`Copied ${value}`);
+      onCopied?.(`${copiedText}: ${value}`);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -662,15 +875,15 @@ export function CopyButton({
     <button
       type="button"
       className="copy-btn"
-      title={`Copy ${value}`}
-      aria-label={`Copy ${value}`}
+      title={`${copyText} ${value}`}
+      aria-label={`${copyText} ${value}`}
       onClick={(e) => {
         e.stopPropagation();
         void handleCopy();
       }}
     >
       {copied ? <CheckIcon /> : <CopyIcon />}
-      <span>{copied ? 'Copied' : label}</span>
+      <span>{copied ? copiedText : copyText}</span>
     </button>
   );
 }

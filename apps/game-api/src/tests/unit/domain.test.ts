@@ -16,6 +16,8 @@ import {
 import { toCsv } from '../../modules/admin/csv.js';
 import { donorLookupUrl } from '../../modules/endowment/donor-directory.js';
 import {
+  eventBuckets,
+  eventBucketsFromAggregates,
   hourlyBuckets,
   hourlyBucketsFromAggregates,
 } from '../../modules/dashboard/hourly-buckets.js';
@@ -215,6 +217,27 @@ describe('hourly buckets', () => {
     expect(buckets).toHaveLength(24);
     expect(buckets.at(-1)).toEqual({ hour: '2026-11-20T12:00:00.000Z', count: 5 });
     expect(buckets.at(-3)).toEqual({ hour: '2026-11-20T10:00:00.000Z', count: 2 });
+  });
+
+  it('builds 7-day and 30-day daily buckets for extended chart windows', () => {
+    const now = new Date('2026-11-20T12:30:00.000Z');
+    const daily7 = eventBuckets(now, '7d', [
+      new Date('2026-11-20T01:00:00.000Z'),
+      new Date('2026-11-18T22:15:00.000Z'),
+      new Date('2026-11-01T00:00:00.000Z'),
+    ]);
+    expect(daily7).toHaveLength(7);
+    expect(daily7.at(-1)).toEqual({ hour: '2026-11-20T00:00:00.000Z', count: 1 });
+    expect(daily7.at(-3)).toEqual({ hour: '2026-11-18T00:00:00.000Z', count: 1 });
+    expect(daily7.reduce((sum, b) => sum + b.count, 0)).toBe(2);
+
+    const daily30 = eventBucketsFromAggregates(now, '30d', [
+      { bucket: '2026-11-20T00:00:00.000Z', count: 9 },
+      { bucket: '2026-10-22T00:00:00.000Z', count: 3 },
+    ]);
+    expect(daily30).toHaveLength(30);
+    expect(daily30.at(-1)).toEqual({ hour: '2026-11-20T00:00:00.000Z', count: 9 });
+    expect(daily30[0]).toEqual({ hour: '2026-10-22T00:00:00.000Z', count: 3 });
   });
 });
 

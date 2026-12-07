@@ -2,16 +2,26 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildQuery, type AdminClient } from '../api';
 import { dateTimeFormat, describeChanges, relativeTime } from '../i18n';
-import type { AuditEntry, Paginated } from '../types';
-import { CopyButton, Pagination, SearchIcon, TableSkeleton, useSlashFocus } from './UiPrimitives';
+import type { AuditEntry, Lang, Paginated } from '../types';
+import {
+  ClockIcon,
+  CopyButton,
+  DownloadIcon,
+  Pagination,
+  SearchIcon,
+  TableSkeleton,
+  useSlashFocus,
+} from './UiPrimitives';
 
 export function AuditDetailDrawer({
   entry,
+  t,
   onOpenFish,
   onOpenDonor,
   onToast,
 }: {
   entry: AuditEntry;
+  t?: (key: string) => string;
   onOpenFish: (fishId: string) => void;
   onOpenDonor: (donorId: string) => void;
   onToast: (message: string, kind?: 'good' | 'critical') => void;
@@ -31,17 +41,17 @@ export function AuditDetailDrawer({
           <dd>{dateTimeFormat.format(new Date(entry.createdAt))}</dd>
         </div>
         <div>
-          <dt>Actor</dt>
+          <dt>{t?.('colActor') ?? 'Actor'}</dt>
           <dd className="mono">{entry.actorIp ?? '—'}</dd>
         </div>
         <div>
-          <dt>Target</dt>
+          <dt>{t?.('colTarget') ?? 'Target'}</dt>
           <dd className="mono">
             {entry.targetType}: {entry.targetId}
           </dd>
         </div>
         <div>
-          <dt>Reason</dt>
+          <dt>{t?.('colReason') ?? 'Reason'}</dt>
           <dd>{entry.reason ?? '—'}</dd>
         </div>
       </dl>
@@ -49,8 +59,9 @@ export function AuditDetailDrawer({
       <div className="actions" style={{ marginBottom: '12px' }}>
         <CopyButton
           value={changesJson}
-          label="Copy changes JSON"
-          onCopied={() => onToast('Copied audit changes JSON')}
+          label={t?.('drawerCopyChanges') ?? 'Copy changes JSON'}
+          t={t}
+          onCopied={(m) => onToast(m)}
         />
         {entry.targetType === 'fish' && (
           <button
@@ -58,7 +69,7 @@ export function AuditDetailDrawer({
             className="secondary small"
             onClick={() => onOpenFish(entry.targetId)}
           >
-            Open fish inspector
+            {t?.('drawerOpenFish') ?? 'Open fish inspector'}
           </button>
         )}
         {(entry.targetType === 'donor' || entry.targetType === 'inventory') && (
@@ -67,13 +78,13 @@ export function AuditDetailDrawer({
             className="secondary small"
             onClick={() => onOpenDonor(entry.targetId)}
           >
-            Open donor profile
+            {t?.('drawerOpenDonorProfile') ?? 'Open donor profile'}
           </button>
         )}
       </div>
 
       <section className="section">
-        <h3>Recorded diff / payload</h3>
+        <h3>{t?.('drawerRecordedDiff') ?? 'Recorded diff / payload'}</h3>
         <pre className="json-pre">{changesJson}</pre>
       </section>
     </div>
@@ -82,6 +93,8 @@ export function AuditDetailDrawer({
 
 export function AuditTab({
   client,
+  lang,
+  t,
   refreshSignal,
   onOpenFish,
   onOpenDonor,
@@ -89,6 +102,8 @@ export function AuditTab({
   onToast,
 }: {
   client: AdminClient;
+  lang: Lang;
+  t: (key: string) => string;
   refreshSignal: number;
   onOpenFish: (fishId: string) => void;
   onOpenDonor: (donorId: string) => void;
@@ -149,11 +164,11 @@ export function AuditTab({
     <div className="card">
       <header className="card-head">
         <div>
-          <h3>Audit log</h3>
-          <p className="muted">
-            Append-only log of every admin action, newest first. Click a row to inspect full JSON
-            changes.
-          </p>
+          <h3 className="card-title-row">
+            <ClockIcon className="card-title-icon" />
+            <span>{t('auditTitle')}</span>
+          </h3>
+          <p className="muted">{t('auditSub')}</p>
         </div>
         <button
           type="button"
@@ -163,7 +178,7 @@ export function AuditTab({
             setExporting(true);
             try {
               await client.downloadCsv('audit.csv');
-              onToast('Audit log CSV downloaded (recorded in audit log)');
+              onToast(t('exportDone'));
             } catch (err) {
               onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
             } finally {
@@ -171,7 +186,8 @@ export function AuditTab({
             }
           }}
         >
-          {exporting ? 'Exporting…' : 'Export CSV'}
+          <DownloadIcon />
+          <span>{exporting ? t('exporting') : t('exportCsv')}</span>
         </button>
       </header>
 
@@ -181,8 +197,8 @@ export function AuditTab({
           <input
             ref={searchRef}
             type="search"
-            aria-label="Search audit log"
-            placeholder="Search action, target ID, actor, or reason"
+            aria-label={t('auditTitle')}
+            placeholder={t('auditSearchPlaceholder')}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
@@ -190,14 +206,14 @@ export function AuditTab({
             /
           </kbd>
         </div>
-        <div className="segmented" role="group" aria-label="Target type">
+        <div className="segmented" role="group" aria-label={t('colTarget')}>
           {(
             [
-              ['', 'All'],
-              ['fish', 'Fish'],
-              ['donor', 'Donors'],
-              ['inventory', 'Inventory'],
-              ['export', 'Exports'],
+              ['', t('all')],
+              ['fish', t('tabFish')],
+              ['donor', t('tabDonors')],
+              ['inventory', t('auditInventory')],
+              ['export', t('auditExports')],
             ] as const
           ).map(([val, label]) => (
             <button
@@ -225,7 +241,7 @@ export function AuditTab({
               setSearch('');
             }}
           >
-            Reset ({activeFilterCount})
+            {t('reset')} ({activeFilterCount})
           </button>
         )}
       </div>
@@ -236,7 +252,7 @@ export function AuditTab({
           <div className="error-state" role="alert">
             <p className="error">{error}</p>
             <button type="button" className="secondary small" onClick={() => void fetchAudit()}>
-              Retry
+              {t('retry')}
             </button>
           </div>
         ) : !data ? (
@@ -247,19 +263,19 @@ export function AuditTab({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">When</th>
-                    <th scope="col">Action</th>
-                    <th scope="col">Target</th>
-                    <th scope="col">Changes</th>
-                    <th scope="col">Reason</th>
-                    <th scope="col">Actor</th>
+                    <th scope="col">{t('colWhen')}</th>
+                    <th scope="col">{t('colAction')}</th>
+                    <th scope="col">{t('colTarget')}</th>
+                    <th scope="col">{t('colChanges')}</th>
+                    <th scope="col">{t('colReason')}</th>
+                    <th scope="col">{t('colActor')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="empty">
-                        No admin changes match these filters.
+                        {t('noAuditMatch')}
                       </td>
                     </tr>
                   ) : (
@@ -280,11 +296,16 @@ export function AuditTab({
                           }
                         }}
                       >
-                        <td title={dateTimeFormat.format(new Date(entry.createdAt))}>
-                          {relativeTime(entry.createdAt)}
+                        <td
+                          data-label={t('colWhen')}
+                          title={dateTimeFormat.format(new Date(entry.createdAt))}
+                        >
+                          {relativeTime(entry.createdAt, lang)}
                         </td>
-                        <td className="mono">{entry.action}</td>
-                        <td onClick={(e) => e.stopPropagation()}>
+                        <td data-label={t('colAction')} className="mono">
+                          {entry.action}
+                        </td>
+                        <td data-label={t('colTarget')} onClick={(e) => e.stopPropagation()}>
                           {entry.targetType === 'export' ? (
                             <span className="mono">{entry.targetId}</span>
                           ) : (
@@ -301,9 +322,15 @@ export function AuditTab({
                             </button>
                           )}
                         </td>
-                        <td className="wrap">{describeChanges(entry.changes)}</td>
-                        <td className="wrap">{entry.reason ?? '—'}</td>
-                        <td className="mono muted">{entry.actorIp ?? '—'}</td>
+                        <td data-label={t('colChanges')} className="wrap">
+                          {describeChanges(entry.changes)}
+                        </td>
+                        <td data-label={t('colReason')} className="wrap">
+                          {entry.reason ?? '—'}
+                        </td>
+                        <td data-label={t('colActor')} className="mono muted">
+                          {entry.actorIp ?? '—'}
+                        </td>
                       </tr>
                     ))
                   )}
@@ -315,6 +342,7 @@ export function AuditTab({
               pageSize={data.pageSize}
               total={data.total}
               pageCount={data.pageCount}
+              t={t}
               onChange={setPage}
             />
           </>

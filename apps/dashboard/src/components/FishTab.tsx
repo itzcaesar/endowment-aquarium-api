@@ -2,18 +2,25 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildQuery, type AdminClient } from '../api';
 import { ACCESSORY_LABELS, relativeTime } from '../i18n';
-import type { AdminCatalog, AdminFish, FishFilters, Paginated } from '../types';
+import type { AdminCatalog, AdminFish, FishFilters, Lang, Paginated } from '../types';
 import {
   ActivePill,
+  AppleEmoji,
+  BoltIcon,
+  CheckIcon,
   ColorSwatch,
   ConfirmButton,
   CopyButton,
-  FishGlyph,
+  DownloadIcon,
   HungerMeter,
+  NavIcon,
   Pagination,
+  PlusIcon,
   SearchIcon,
   TableSkeleton,
   TierTag,
+  accessoryEmojiCode,
+  speciesEmojiCode,
   useSlashFocus,
 } from './UiPrimitives';
 
@@ -30,6 +37,8 @@ export function FishTab({
   client,
   catalog,
   filters,
+  lang,
+  t,
   refreshSignal,
   onChangeFilters,
   onOpenFish,
@@ -39,6 +48,8 @@ export function FishTab({
   client: AdminClient;
   catalog: AdminCatalog | null;
   filters: FishFilters;
+  lang: Lang;
+  t: (key: string) => string;
   refreshSignal: number;
   onChangeFilters: (next: FishFilters) => void;
   onOpenFish: (fishId: string) => void;
@@ -169,10 +180,11 @@ export function FishTab({
     <div className="card">
       <header className="card-head">
         <div>
-          <h3>Fish</h3>
-          <p className="muted">
-            Every fish across all aquariums. Click a row to edit, customize, or feed.
-          </p>
+          <h3 className="card-title-row">
+            <NavIcon tab="fish" className="card-title-icon" />
+            <span>{t('fishTitle')}</span>
+          </h3>
+          <p className="muted">{t('fishSub')}</p>
         </div>
         <div className="actions">
           <button
@@ -183,7 +195,7 @@ export function FishTab({
               setExporting(true);
               try {
                 await client.downloadCsv('fish.csv');
-                onToast('Export downloaded (recorded in audit log)');
+                onToast(t('exportDone'));
               } catch (err) {
                 onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
               } finally {
@@ -191,10 +203,12 @@ export function FishTab({
               }
             }}
           >
-            {exporting ? 'Exporting…' : 'Export CSV'}
+            <DownloadIcon />
+            <span>{exporting ? t('exporting') : t('exportCsv')}</span>
           </button>
           <button type="button" className="small" onClick={onNewFish}>
-            New fish
+            <PlusIcon />
+            <span>{t('newFish')}</span>
           </button>
         </div>
       </header>
@@ -205,8 +219,8 @@ export function FishTab({
           <input
             ref={searchRef}
             type="search"
-            aria-label="Search fish"
-            placeholder="Search name, NIK, email, slug or fish ID"
+            aria-label={t('fishTitle')}
+            placeholder={t('fishSearchPlaceholder')}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
@@ -215,29 +229,29 @@ export function FishTab({
           </kbd>
         </div>
         <select
-          aria-label="Tier"
+          aria-label={t('colTier')}
           value={filters.tier}
           onChange={(e) => {
             setPage(1);
             onChangeFilters({ ...filters, tier: e.target.value });
           }}
         >
-          <option value="">All tiers</option>
-          {(catalog?.tiers ?? []).map((t) => (
-            <option key={t.code} value={t.code}>
-              {t.name}
+          <option value="">{t('allTiers')}</option>
+          {(catalog?.tiers ?? []).map((tier) => (
+            <option key={tier.code} value={tier.code}>
+              {tier.name}
             </option>
           ))}
         </select>
         <select
-          aria-label="Species"
+          aria-label={t('colSpecies')}
           value={filters.species}
           onChange={(e) => {
             setPage(1);
             onChangeFilters({ ...filters, species: e.target.value });
           }}
         >
-          <option value="">All species</option>
+          <option value="">{t('allSpecies')}</option>
           {(catalog?.species ?? []).map((s) => (
             <option key={s.code} value={s.code}>
               {s.name}
@@ -245,42 +259,42 @@ export function FishTab({
           ))}
         </select>
         <select
-          aria-label="Status"
+          aria-label={t('colStatus')}
           value={filters.status}
           onChange={(e) => {
             setPage(1);
             onChangeFilters({ ...filters, status: e.target.value as FishFilters['status'] });
           }}
         >
-          <option value="active">Active</option>
-          <option value="inactive">Inactive</option>
-          <option value="all">All statuses</option>
+          <option value="active">{t('active')}</option>
+          <option value="inactive">{t('inactive')}</option>
+          <option value="all">{t('allStatuses')}</option>
         </select>
         <select
-          aria-label="Source"
+          aria-label={t('colSource')}
           value={filters.source}
           onChange={(e) => {
             setPage(1);
             onChangeFilters({ ...filters, source: e.target.value as FishFilters['source'] });
           }}
         >
-          <option value="all">All sources</option>
-          <option value="endowment_sync">NIK sync</option>
-          <option value="donation">Donation webhook</option>
-          <option value="admin">Admin created</option>
+          <option value="all">{t('allSources')}</option>
+          <option value="endowment_sync">{t('sourceNikSync')}</option>
+          <option value="donation">{t('sourceWebhook')}</option>
+          <option value="admin">{t('sourceAdmin')}</option>
         </select>
         <select
-          aria-label="Hunger mood"
+          aria-label={t('colHunger')}
           value={filters.mood}
           onChange={(e) => {
             setPage(1);
             onChangeFilters({ ...filters, mood: e.target.value as FishFilters['mood'] });
           }}
         >
-          <option value="all">All hunger</option>
-          <option value="hungry">Hungry (&lt;30%)</option>
-          <option value="neutral">Neutral (30–69%)</option>
-          <option value="happy">Happy (70%+)</option>
+          <option value="all">{t('allHunger')}</option>
+          <option value="hungry">{t('moodHungry')}</option>
+          <option value="neutral">{t('moodNeutral')}</option>
+          <option value="happy">{t('moodHappy')}</option>
         </select>
         {activeFilterCount > 0 && (
           <button
@@ -292,7 +306,7 @@ export function FishTab({
               onChangeFilters(DEFAULT_FILTERS);
             }}
           >
-            Reset ({activeFilterCount})
+            {t('reset')} ({activeFilterCount})
           </button>
         )}
       </div>
@@ -300,23 +314,25 @@ export function FishTab({
       {selectedIds.size > 0 && (
         <div className="batch-bar" role="region" aria-label="Bulk fish actions">
           <div className="batch-bar-left">
-            <span>{selectedIds.size} selected</span>
+            <span>
+              {selectedIds.size} {t('selectedCount')}
+            </span>
             <button
               type="button"
               className="ghost small"
               disabled={batchBusy}
               onClick={() => setSelectedIds(new Set())}
             >
-              Clear
+              {t('clear')}
             </button>
           </div>
           <div className="batch-bar-actions">
             <input
               type="text"
               className="batch-reason"
-              aria-label="Bulk action reason"
+              aria-label={t('bulkReasonPlaceholder')}
               maxLength={500}
-              placeholder="Optional audit reason"
+              placeholder={t('bulkReasonPlaceholder')}
               value={batchReason}
               disabled={batchBusy}
               onChange={(e) => setBatchReason(e.target.value)}
@@ -327,7 +343,8 @@ export function FishTab({
               disabled={batchBusy}
               onClick={() => void runBatch('feed')}
             >
-              Feed to 100%
+              <BoltIcon />
+              <span>{t('feedTo100')}</span>
             </button>
             <button
               type="button"
@@ -335,11 +352,13 @@ export function FishTab({
               disabled={batchBusy}
               onClick={() => void runBatch('activate')}
             >
-              Activate
+              <CheckIcon />
+              <span>{t('activate')}</span>
             </button>
             <ConfirmButton
-              label="Deactivate"
-              confirmLabel="Confirm deactivate"
+              label={t('deactivate')}
+              confirmLabel={t('confirmDeactivate')}
+              t={t}
               onConfirm={() => runBatch('deactivate')}
             />
           </div>
@@ -352,7 +371,7 @@ export function FishTab({
           <div className="error-state" role="alert">
             <p className="error">{error}</p>
             <button type="button" className="secondary small" onClick={() => void fetchFish()}>
-              Retry
+              {t('retry')}
             </button>
           </div>
         ) : !data ? (
@@ -371,21 +390,21 @@ export function FishTab({
                         onChange={toggleAllVisible}
                       />
                     </th>
-                    <th scope="col">Fish</th>
-                    <th scope="col">Species</th>
-                    <th scope="col">Tier</th>
-                    <th scope="col">Owner</th>
-                    <th scope="col">Appearance</th>
-                    <th scope="col">Hunger</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Created</th>
+                    <th scope="col">{t('colFish')}</th>
+                    <th scope="col">{t('colSpecies')}</th>
+                    <th scope="col">{t('colTier')}</th>
+                    <th scope="col">{t('colOwner')}</th>
+                    <th scope="col">{t('colAppearance')}</th>
+                    <th scope="col">{t('colHunger')}</th>
+                    <th scope="col">{t('colStatus')}</th>
+                    <th scope="col">{t('colCreated')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="empty">
-                        No fish match these filters.
+                        {t('noFishMatch')}
                       </td>
                     </tr>
                   ) : (
@@ -406,7 +425,11 @@ export function FishTab({
                           }
                         }}
                       >
-                        <td className="check-col" onClick={(e) => e.stopPropagation()}>
+                        <td
+                          className="check-col"
+                          data-label="Select"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <input
                             type="checkbox"
                             aria-label={`Select ${fish.displayName ?? fish.species.name}`}
@@ -414,42 +437,53 @@ export function FishTab({
                             onChange={() => toggleRow(fish.id)}
                           />
                         </td>
-                        <td>
+                        <td data-label={t('colFish')}>
                           <strong>{fish.displayName ?? fish.species.name}</strong>
                           <div className="muted mono">{fish.id.slice(0, 8)}</div>
                         </td>
-                        <td>{fish.species.name}</td>
-                        <td>
-                          <TierTag code={fish.tierCode} />
+                        <td data-label={t('colSpecies')}>
+                          <span className="pill">
+                            <AppleEmoji code={speciesEmojiCode(fish.species.code)} size={15} />
+                            <span>{fish.species.name}</span>
+                          </span>
                         </td>
-                        <td>
-                          <div>{fish.donor.name ?? 'Anonymous donor'}</div>
+                        <td data-label={t('colTier')}>
+                          <TierTag code={fish.tierCode} t={t} />
+                        </td>
+                        <td data-label={t('colOwner')}>
+                          <div>{fish.donor.name ?? t('anonymousDonor')}</div>
                           <div className="muted mono">
                             {fish.donor.nik ?? fish.publicSlug}
                             {(fish.donor.nik ?? fish.publicSlug) && (
                               <CopyButton
                                 value={fish.donor.nik ?? fish.publicSlug}
+                                t={t}
                                 onCopied={(msg) => onToast(msg)}
                               />
                             )}
                           </div>
                         </td>
-                        <td>
-                          <span className="pill">
-                            <FishGlyph colorCode={fish.colorCode} />
-                            <ColorSwatch code={fish.colorCode} />
-                          </span>
-                          <div className="muted mono">
-                            {ACCESSORY_LABELS[fish.accessoryCode] ?? fish.accessoryCode}
+                        <td data-label={t('colAppearance')}>
+                          <ColorSwatch code={fish.colorCode} />
+                          <div className="muted mono pill">
+                            {accessoryEmojiCode(fish.accessoryCode) && (
+                              <AppleEmoji
+                                code={accessoryEmojiCode(fish.accessoryCode)!}
+                                size={14}
+                              />
+                            )}
+                            <span>
+                              {ACCESSORY_LABELS[fish.accessoryCode] ?? fish.accessoryCode}
+                            </span>
                           </div>
                         </td>
-                        <td>
+                        <td data-label={t('colHunger')}>
                           <HungerMeter value={fish.hunger} />
                         </td>
-                        <td>
-                          <ActivePill active={fish.isActive} />
+                        <td data-label={t('colStatus')}>
+                          <ActivePill active={fish.isActive} t={t} />
                         </td>
-                        <td>{relativeTime(fish.createdAt)}</td>
+                        <td data-label={t('colCreated')}>{relativeTime(fish.createdAt, lang)}</td>
                       </tr>
                     ))
                   )}
@@ -461,6 +495,7 @@ export function FishTab({
               pageSize={data.pageSize}
               total={data.total}
               pageCount={data.pageCount}
+              t={t}
               onChange={setPage}
             />
           </>

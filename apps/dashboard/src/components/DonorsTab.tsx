@@ -2,9 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildQuery, type AdminClient } from '../api';
 import { numberFormat, relativeTime, rupiahFormat } from '../i18n';
-import type { AdminCatalog, AdminDonor, DonorFilters, Paginated } from '../types';
+import type { AdminCatalog, AdminDonor, DonorFilters, Lang, Paginated } from '../types';
 import {
   CopyButton,
+  DownloadIcon,
+  KeyIcon,
+  NavIcon,
   Pagination,
   SearchIcon,
   TableSkeleton,
@@ -23,6 +26,8 @@ export function DonorsTab({
   client,
   catalog,
   filters,
+  lang,
+  t,
   refreshSignal,
   onChangeFilters,
   onOpenDonor,
@@ -32,6 +37,8 @@ export function DonorsTab({
   client: AdminClient;
   catalog: AdminCatalog | null;
   filters: DonorFilters;
+  lang: Lang;
+  t: (key: string) => string;
   refreshSignal: number;
   onChangeFilters: (next: DonorFilters) => void;
   onOpenDonor: (donorId: string) => void;
@@ -105,10 +112,11 @@ export function DonorsTab({
     <div className="card">
       <header className="card-head">
         <div>
-          <h3>Donors</h3>
-          <p className="muted">
-            Full donor profiles including NIK, email, external ID, and wallet balances.
-          </p>
+          <h3 className="card-title-row">
+            <NavIcon tab="donors" className="card-title-icon" />
+            <span>{t('donorsTitle')}</span>
+          </h3>
+          <p className="muted">{t('donorsSub')}</p>
         </div>
         <div className="actions">
           <button
@@ -119,7 +127,7 @@ export function DonorsTab({
               setExporting(true);
               try {
                 await client.downloadCsv('donors.csv');
-                onToast('Donors CSV downloaded (recorded in audit log)');
+                onToast(t('exportDone'));
               } catch (err) {
                 onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
               } finally {
@@ -127,10 +135,12 @@ export function DonorsTab({
               }
             }}
           >
-            {exporting ? 'Exporting…' : 'Export CSV'}
+            <DownloadIcon />
+            <span>{exporting ? t('exporting') : t('exportCsv')}</span>
           </button>
           <button type="button" className="small" onClick={onSyncNik}>
-            Sync NIK
+            <KeyIcon />
+            <span>{t('syncNik')}</span>
           </button>
         </div>
       </header>
@@ -141,8 +151,8 @@ export function DonorsTab({
           <input
             ref={searchRef}
             type="search"
-            aria-label="Search donors"
-            placeholder="Search name, NIK, email, external ID, or slug"
+            aria-label={t('donorsTitle')}
+            placeholder={t('donorsSearchPlaceholder')}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
@@ -150,10 +160,10 @@ export function DonorsTab({
             /
           </kbd>
         </div>
-        <div className="segmented" role="group" aria-label="Source">
+        <div className="segmented" role="group" aria-label={t('colSource')}>
           {(
             [
-              ['all', 'All'],
+              ['all', t('all')],
               ['nik', 'NIK'],
               ['webhook', 'Webhook'],
             ] as const
@@ -173,32 +183,32 @@ export function DonorsTab({
           ))}
         </div>
         <select
-          aria-label="Tier"
+          aria-label={t('colTier')}
           value={filters.tier}
           onChange={(e) => {
             setPage(1);
             onChangeFilters({ ...filters, tier: e.target.value });
           }}
         >
-          <option value="">All tiers</option>
-          {(catalog?.tiers ?? []).map((t) => (
-            <option key={t.code} value={t.code}>
-              {t.name}
+          <option value="">{t('allTiers')}</option>
+          {(catalog?.tiers ?? []).map((tier) => (
+            <option key={tier.code} value={tier.code}>
+              {tier.name}
             </option>
           ))}
         </select>
         <select
-          aria-label="Sort donors"
+          aria-label={t('donorsTitle')}
           value={filters.sort}
           onChange={(e) => {
             setPage(1);
             onChangeFilters({ ...filters, sort: e.target.value as DonorFilters['sort'] });
           }}
         >
-          <option value="newest">Sort: Newest</option>
-          <option value="donation_desc">Sort: Highest donation</option>
-          <option value="points_desc">Sort: Most points</option>
-          <option value="synced_desc">Sort: Recently synced</option>
+          <option value="newest">{t('sortNewest')}</option>
+          <option value="donation_desc">{t('sortDonation')}</option>
+          <option value="points_desc">{t('sortPoints')}</option>
+          <option value="synced_desc">{t('sortSynced')}</option>
         </select>
         {activeFilterCount > 0 && (
           <button
@@ -210,7 +220,7 @@ export function DonorsTab({
               onChangeFilters(DEFAULT_FILTERS);
             }}
           >
-            Reset ({activeFilterCount})
+            {t('reset')} ({activeFilterCount})
           </button>
         )}
       </div>
@@ -221,7 +231,7 @@ export function DonorsTab({
           <div className="error-state" role="alert">
             <p className="error">{error}</p>
             <button type="button" className="secondary small" onClick={() => void fetchDonors()}>
-              Retry
+              {t('retry')}
             </button>
           </div>
         ) : !data ? (
@@ -232,28 +242,28 @@ export function DonorsTab({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Donor</th>
+                    <th scope="col">{t('colDonor')}</th>
                     <th scope="col">NIK</th>
                     <th scope="col">Email</th>
-                    <th scope="col">Source</th>
-                    <th scope="col">Tier</th>
+                    <th scope="col">{t('colSource')}</th>
+                    <th scope="col">{t('colTier')}</th>
                     <th scope="col" className="num">
-                      Total donation
+                      {t('colTotalDonation')}
                     </th>
                     <th scope="col" className="num">
-                      Active fish
+                      {t('colActiveFish')}
                     </th>
                     <th scope="col" className="num">
-                      Points
+                      {t('colPoints')}
                     </th>
-                    <th scope="col">Last synced</th>
+                    <th scope="col">{t('colLastSynced')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="empty">
-                        No donors match.
+                        {t('noDonorsMatch')}
                       </td>
                     </tr>
                   ) : (
@@ -274,28 +284,40 @@ export function DonorsTab({
                           }
                         }}
                       >
-                        <td>
-                          <strong>{donor.name ?? 'Anonymous donor'}</strong>
+                        <td data-label={t('colDonor')}>
+                          <strong>{donor.name ?? t('anonymousDonor')}</strong>
                           <div className="muted">
-                            {donor.showNamePublicly ? 'Public name' : 'Hidden publicly'}
+                            {donor.showNamePublicly ? t('publicName') : t('hiddenPublicly')}
                             {donor.externalId ? ` · ${donor.externalId}` : ''}
                           </div>
                         </td>
-                        <td className="mono">
+                        <td data-label="NIK" className="mono">
                           {donor.nik ?? '—'}
                           {donor.nik && (
-                            <CopyButton value={donor.nik} onCopied={(msg) => onToast(msg)} />
+                            <CopyButton value={donor.nik} t={t} onCopied={(msg) => onToast(msg)} />
                           )}
                         </td>
-                        <td className="mono">{donor.email ?? '—'}</td>
-                        <td>{donor.source === 'nik' ? 'NIK' : 'Webhook'}</td>
-                        <td>
-                          <TierTag code={donor.tierCode} />
+                        <td data-label="Email" className="mono">
+                          {donor.email ?? '—'}
                         </td>
-                        <td className="num">{rupiahFormat.format(donor.totalDonation)}</td>
-                        <td className="num">{numberFormat.format(donor.activeFish)}</td>
-                        <td className="num">{numberFormat.format(donor.points)}</td>
-                        <td>{relativeTime(donor.lastSyncedAt)}</td>
+                        <td data-label={t('colSource')}>
+                          {donor.source === 'nik' ? 'NIK' : 'Webhook'}
+                        </td>
+                        <td data-label={t('colTier')}>
+                          <TierTag code={donor.tierCode} t={t} />
+                        </td>
+                        <td data-label={t('colTotalDonation')} className="num">
+                          {rupiahFormat.format(donor.totalDonation)}
+                        </td>
+                        <td data-label={t('colActiveFish')} className="num">
+                          {numberFormat.format(donor.activeFish)}
+                        </td>
+                        <td data-label={t('colPoints')} className="num">
+                          {numberFormat.format(donor.points)}
+                        </td>
+                        <td data-label={t('colLastSynced')}>
+                          {relativeTime(donor.lastSyncedAt, lang)}
+                        </td>
                       </tr>
                     ))
                   )}
@@ -307,6 +329,7 @@ export function DonorsTab({
               pageSize={data.pageSize}
               total={data.total}
               pageCount={data.pageCount}
+              t={t}
               onChange={setPage}
             />
           </>

@@ -8,7 +8,7 @@ import {
   relativeTime,
   rupiahFormat,
 } from '../i18n';
-import type { AdminCatalog, AdminDonorDetail } from '../types';
+import type { AdminCatalog, AdminDonorDetail, Lang } from '../types';
 import {
   ActivePill,
   ConfirmButton,
@@ -21,10 +21,12 @@ import {
 
 export function SyncNikDrawer({
   client,
+  t,
   onSynced,
   onToast,
 }: {
   client: AdminClient;
+  t?: (key: string) => string;
   onSynced: (donorId: string) => void;
   onToast: (message: string, kind?: 'good' | 'critical') => void;
 }) {
@@ -85,12 +87,12 @@ export function SyncNikDrawer({
         <p className="hint mono">{digitCount}/16 digits</p>
       </div>
       <div className="field">
-        <label htmlFor="sync-nik-reason">Reason</label>
+        <label htmlFor="sync-nik-reason">{t?.('drawerReason') ?? 'Reason'}</label>
         <input
           id="sync-nik-reason"
           type="text"
           maxLength={500}
-          placeholder="Optional audit reason"
+          placeholder={t?.('bulkReasonPlaceholder') ?? 'Optional audit reason'}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
         />
@@ -102,7 +104,9 @@ export function SyncNikDrawer({
       )}
       <div className="actions">
         <button type="submit" disabled={saving}>
-          {saving ? 'Syncing…' : 'Lookup & sync donor'}
+          {saving
+            ? (t?.('drawerSyncing') ?? 'Syncing…')
+            : (t?.('drawerLookupSync') ?? 'Lookup & sync donor')}
         </button>
       </div>
     </form>
@@ -113,6 +117,8 @@ export function DonorDetailDrawer({
   client,
   catalog,
   donorId,
+  lang = 'en',
+  t,
   onSaved,
   onOpenFish,
   onAddFish,
@@ -121,6 +127,8 @@ export function DonorDetailDrawer({
   client: AdminClient;
   catalog: AdminCatalog;
   donorId: string;
+  lang?: Lang;
+  t?: (key: string) => string;
   onSaved: () => void;
   onOpenFish: (fishId: string) => void;
   onAddFish: (donor: {
@@ -304,24 +312,25 @@ export function DonorDetailDrawer({
 
         <div className="mini-stats">
           <div>
-            <span className="muted">Total donation</span>
+            <span className="muted">{t?.('colTotalDonation') ?? 'Total donation'}</span>
             <strong>{rupiahFormat.format(donor.totalDonation)}</strong>
           </div>
           <div>
-            <span className="muted">Last synced</span>
-            <strong>{relativeTime(donor.lastSyncedAt)}</strong>
+            <span className="muted">{t?.('colLastSynced') ?? 'Last synced'}</span>
+            <strong>{relativeTime(donor.lastSyncedAt, lang)}</strong>
           </div>
           <div>
-            <span className="muted">Created</span>
-            <strong>{relativeTime(donor.createdAt)}</strong>
+            <span className="muted">{t?.('colCreated') ?? 'Created'}</span>
+            <strong>{relativeTime(donor.createdAt, lang)}</strong>
           </div>
         </div>
 
         {donor.canResync && (
           <div className="actions">
             <ConfirmButton
-              label="Re-sync from Endowment"
-              confirmLabel="Yes, fetch latest data"
+              label={t?.('drawerResync') ?? 'Re-sync from Endowment'}
+              confirmLabel={t?.('drawerResyncConfirm') ?? 'Yes, fetch latest data'}
+              t={t}
               tone="primary"
               onConfirm={async () => {
                 setResyncError('');
@@ -335,7 +344,9 @@ export function DonorDetailDrawer({
                 }
               }}
             />
-            <span className="hint">Refreshes name, total, tier, fish and points.</span>
+            <span className="hint">
+              {t?.('drawerResyncHint') ?? 'Refreshes name, total, tier, fish and points.'}
+            </span>
           </div>
         )}
         {resyncError && (
@@ -346,9 +357,9 @@ export function DonorDetailDrawer({
       </section>
 
       <form className="form section" onSubmit={(e) => void handleProfileSave(e)}>
-        <h3>Profile</h3>
+        <h3>{t?.('drawerProfile') ?? 'Profile'}</h3>
         <div className="field">
-          <label htmlFor="donor-display-name">Display name</label>
+          <label htmlFor="donor-display-name">{t?.('drawerDisplayName') ?? 'Display name'}</label>
           <input
             id="donor-display-name"
             type="text"
@@ -384,16 +395,18 @@ export function DonorDetailDrawer({
         )}
         <div className="actions">
           <button type="submit" disabled={profileSaving}>
-            {profileSaving ? 'Saving…' : 'Save profile'}
+            {profileSaving
+              ? (t?.('drawerSaving') ?? 'Saving…')
+              : (t?.('drawerSaveProfile') ?? 'Save profile')}
           </button>
         </div>
       </form>
 
       <form className="form section" onSubmit={(e) => void handleInventorySave(e)}>
-        <h3>Inventory</h3>
+        <h3>{t?.('drawerInventory') ?? 'Inventory'}</h3>
         <div className="mini-stats">
           <div>
-            <span className="muted">Points</span>
+            <span className="muted">{t?.('colPoints') ?? 'Points'}</span>
             <strong>{numberFormat.format(donor.inventory.points)}</strong>
           </div>
           <div>
@@ -468,14 +481,18 @@ export function DonorDetailDrawer({
         )}
         <div className="actions">
           <button type="submit" disabled={invSaving || previewPoints < 0}>
-            {invSaving ? 'Saving…' : 'Save inventory'}
+            {invSaving
+              ? (t?.('drawerSaving') ?? 'Saving…')
+              : (t?.('drawerSaveInventory') ?? 'Save inventory')}
           </button>
         </div>
       </form>
 
       <section className="section">
         <header className="card-head">
-          <h3>Fish ({donor.fish.length})</h3>
+          <h3>
+            {t?.('tabFish') ?? 'Fish'} ({donor.fish.length})
+          </h3>
           <button
             type="button"
             className="small"
@@ -488,7 +505,7 @@ export function DonorDetailDrawer({
               })
             }
           >
-            Add fish
+            {t?.('drawerAddFish') ?? 'Add fish'}
           </button>
         </header>
         <div className="table-wrap">

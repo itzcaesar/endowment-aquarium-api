@@ -33,6 +33,7 @@ import { PostgresStore } from './store/postgres-store.js';
 import type { AppStore } from './store/types.js';
 import { hashAccessToken, bearerToken, generateAccessToken } from './modules/auth/token-service.js';
 import { registerAdminRoutes } from './modules/admin/admin-routes.js';
+import { AdminEventBus } from './modules/dashboard/admin-events.js';
 import { registerDashboard } from './modules/dashboard/dashboard-routes.js';
 import {
   HttpDonorDirectory,
@@ -167,6 +168,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         prepare: options.config.databasePreparedStatements,
       });
   const store = options.store ?? new PostgresStore(connection!);
+  const adminEventBus = new AdminEventBus();
+  const notifyDashboard = (type: string, reason?: string) => {
+    store.invalidateStatsCache?.();
+    adminEventBus.emit(type, reason);
+  };
   const donorDirectory = new InstrumentedDonorDirectory(
     options.donorDirectory ??
       new HttpDonorDirectory({
@@ -309,12 +315,14 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     store,
     donorDirectory,
     adminToken: options.config.adminDashboardToken,
+    eventBus: adminEventBus,
   });
   await registerAdminRoutes(app, {
     sql: connection?.sql ?? null,
     store,
     donorDirectory,
     adminToken: options.config.adminDashboardToken,
+    eventBus: adminEventBus,
   });
 
   app.get(
@@ -459,6 +467,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       const rawToken = generateAccessToken();
       const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
       await store.issueAccessTokenForDonor(synced.donorId, hashAccessToken(rawToken), expiresAt);
+      notifyDashboard('auth.nik');
       return successEnvelope(request.id, {
         accessToken: rawToken,
         tokenType: 'Bearer',
@@ -524,7 +533,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     async (request) => {
       const donorId = await authenticatedDonor(request, store);
       const input = parseInput(inventoryUpdateInputSchema, request.body);
-      return successEnvelope(request.id, await store.updateInventory(donorId, input, new Date()));
+      const updated = await store.updateInventory(donorId, input, new Date());
+      notifyDashboard('inventory.updated');
+      return successEnvelope(request.id, updated);
     },
   );
 
@@ -556,7 +567,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     async (request) => {
       const donorId = await authenticatedDonor(request, store);
       const input = parseInput(inventoryPurchaseInputSchema, request.body);
-      return successEnvelope(request.id, await store.purchaseAccessory(donorId, input, new Date()));
+      const purchased = await store.purchaseAccessory(donorId, input, new Date());
+      notifyDashboard('inventory.purchased');
+      return successEnvelope(request.id, purchased);
     },
   );
 
@@ -656,6 +669,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         fishId,
         new Date(),
       );
+      notifyDashboard('fish.fed');
       return successEnvelope(request.id, result);
     },
   );
@@ -692,6 +706,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         appearance,
         new Date(),
       );
+      notifyDashboard('fish.appearance');
       return successEnvelope(request.id, result);
     },
   );
@@ -792,6 +807,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         throw new AppError(401, 'WEBHOOK_EVENT_ID_MISMATCH', 'Event ID webhook tidak cocok');
       }
       const result = await store.processWebhook(event, parsedBody as Record<string, unknown>);
+      notifyDashboard(
+        result.duplicate ? 'webhook.duplicate' : 'webhook.processed',
+        event.eventType,
+      );
       reply.code(result.duplicate ? 200 : 202);
       return successEnvelope(request.id, {
         accepted: true,

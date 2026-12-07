@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildQuery, type AdminClient } from '../api';
 import { dateTimeFormat, relativeTime, rupiahFormat } from '../i18n';
-import type { AdminWebhook, Paginated, WebhookFilters } from '../types';
+import type { AdminWebhook, Lang, Paginated, WebhookFilters } from '../types';
 import {
   CopyButton,
+  DownloadIcon,
+  NavIcon,
   Pagination,
   SearchIcon,
   TableSkeleton,
@@ -19,10 +21,12 @@ const DEFAULT_FILTERS: WebhookFilters = {
 
 export function WebhookDetailDrawer({
   webhook,
+  t,
   onSearchDonation,
   onToast,
 }: {
   webhook: AdminWebhook;
+  t?: (key: string) => string;
   onSearchDonation: (donationRef: string) => void;
   onToast: (message: string, kind?: 'good' | 'critical') => void;
 }) {
@@ -31,7 +35,7 @@ export function WebhookDetailDrawer({
   return (
     <div>
       <div className="summary">
-        <WebhookStatusPill status={webhook.status} />
+        <WebhookStatusPill status={webhook.status} t={t} />
         <span className={`pill-tag ${webhook.signatureValid ? 'is-good' : 'is-critical'}`}>
           {webhook.signatureValid ? 'HMAC valid' : 'HMAC invalid'}
         </span>
@@ -40,22 +44,22 @@ export function WebhookDetailDrawer({
 
       <dl className="detail-grid">
         <div>
-          <dt>Event ID</dt>
+          <dt>{t?.('colEventId') ?? 'Event ID'}</dt>
           <dd className="mono">
             {webhook.externalEventId}
-            <CopyButton value={webhook.externalEventId} onCopied={(m) => onToast(m)} />
+            <CopyButton value={webhook.externalEventId} t={t} onCopied={(m) => onToast(m)} />
           </dd>
         </div>
         <div>
-          <dt>Event type</dt>
+          <dt>{t?.('colEvent') ?? 'Event type'}</dt>
           <dd className="mono">{webhook.eventType}</dd>
         </div>
         <div>
-          <dt>Received</dt>
+          <dt>{t?.('colReceived') ?? 'Received'}</dt>
           <dd>{dateTimeFormat.format(new Date(webhook.receivedAt))}</dd>
         </div>
         <div>
-          <dt>Processed</dt>
+          <dt>{t?.('processed') ?? 'Processed'}</dt>
           <dd>
             {webhook.processedAt ? dateTimeFormat.format(new Date(webhook.processedAt)) : '—'}
           </dd>
@@ -65,15 +69,15 @@ export function WebhookDetailDrawer({
           <dd>{webhook.processingAttempts}</dd>
         </div>
         <div>
-          <dt>Amount</dt>
+          <dt>{t?.('colAmount') ?? 'Amount'}</dt>
           <dd>{webhook.amount !== null ? rupiahFormat.format(webhook.amount) : '—'}</dd>
         </div>
         <div>
-          <dt>Donation ref</dt>
+          <dt>{t?.('colDonationRef') ?? 'Donation ref'}</dt>
           <dd className="mono">
             {webhook.donationId ?? '—'}
             {webhook.donationId && (
-              <CopyButton value={webhook.donationId} onCopied={(m) => onToast(m)} />
+              <CopyButton value={webhook.donationId} t={t} onCopied={(m) => onToast(m)} />
             )}
           </dd>
         </div>
@@ -88,8 +92,9 @@ export function WebhookDetailDrawer({
       <div className="actions" style={{ marginBottom: '12px' }}>
         <CopyButton
           value={payloadJson}
-          label="Copy JSON payload"
-          onCopied={() => onToast('Copied webhook payload JSON')}
+          label={t?.('drawerCopyPayload') ?? 'Copy JSON payload'}
+          t={t}
+          onCopied={(m) => onToast(m)}
         />
         {webhook.donationId && (
           <button
@@ -97,13 +102,13 @@ export function WebhookDetailDrawer({
             className="secondary small"
             onClick={() => onSearchDonation(webhook.donationId!)}
           >
-            Find in donations ledger
+            {t?.('drawerFindDonation') ?? 'Find in donations ledger'}
           </button>
         )}
       </div>
 
       <section className="section">
-        <h3>Raw webhook payload</h3>
+        <h3>{t?.('drawerRawPayload') ?? 'Raw webhook payload'}</h3>
         <pre className="json-pre">{payloadJson}</pre>
       </section>
     </div>
@@ -113,6 +118,8 @@ export function WebhookDetailDrawer({
 export function WebhooksTab({
   client,
   filters,
+  lang,
+  t,
   refreshSignal,
   onChangeFilters,
   onOpenWebhook,
@@ -120,6 +127,8 @@ export function WebhooksTab({
 }: {
   client: AdminClient;
   filters: WebhookFilters;
+  lang: Lang;
+  t: (key: string) => string;
   refreshSignal: number;
   onChangeFilters: (next: WebhookFilters) => void;
   onOpenWebhook: (webhook: AdminWebhook) => void;
@@ -186,10 +195,11 @@ export function WebhooksTab({
     <div className="card">
       <header className="card-head">
         <div>
-          <h3>Webhooks</h3>
-          <p className="muted">
-            Inbound signed webhooks from Endowment. Click any row to inspect the full JSON payload.
-          </p>
+          <h3 className="card-title-row">
+            <NavIcon tab="webhooks" className="card-title-icon" />
+            <span>{t('webhooksTitle')}</span>
+          </h3>
+          <p className="muted">{t('webhooksSub')}</p>
         </div>
         <button
           type="button"
@@ -199,7 +209,7 @@ export function WebhooksTab({
             setExporting(true);
             try {
               await client.downloadCsv('webhooks.csv');
-              onToast('Webhooks CSV downloaded (recorded in audit log)');
+              onToast(t('exportDone'));
             } catch (err) {
               onToast(err instanceof Error ? err.message : 'Export failed', 'critical');
             } finally {
@@ -207,7 +217,8 @@ export function WebhooksTab({
             }
           }}
         >
-          {exporting ? 'Exporting…' : 'Export CSV'}
+          <DownloadIcon />
+          <span>{exporting ? t('exporting') : t('exportCsv')}</span>
         </button>
       </header>
 
@@ -217,8 +228,8 @@ export function WebhooksTab({
           <input
             ref={searchRef}
             type="search"
-            aria-label="Search webhooks"
-            placeholder="Search event ID, event type, or error message"
+            aria-label={t('webhooksTitle')}
+            placeholder={t('webhooksSearchPlaceholder')}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
@@ -226,14 +237,14 @@ export function WebhooksTab({
             /
           </kbd>
         </div>
-        <div className="segmented" role="group" aria-label="Webhook status">
+        <div className="segmented" role="group" aria-label={t('colStatus')}>
           {(
             [
-              ['all', 'All'],
-              ['failed', 'Failed'],
-              ['duplicate', 'Duplicate'],
-              ['processed', 'Processed'],
-              ['received', 'Pending'],
+              ['all', t('all')],
+              ['failed', t('failed')],
+              ['duplicate', t('duplicate')],
+              ['processed', t('processed')],
+              ['received', t('pending')],
             ] as const
           ).map(([val, label]) => (
             <button
@@ -260,7 +271,7 @@ export function WebhooksTab({
               onChangeFilters(DEFAULT_FILTERS);
             }}
           >
-            Reset ({activeFilterCount})
+            {t('reset')} ({activeFilterCount})
           </button>
         )}
       </div>
@@ -271,7 +282,7 @@ export function WebhooksTab({
           <div className="error-state" role="alert">
             <p className="error">{error}</p>
             <button type="button" className="secondary small" onClick={() => void fetchWebhooks()}>
-              Retry
+              {t('retry')}
             </button>
           </div>
         ) : !data ? (
@@ -282,13 +293,13 @@ export function WebhooksTab({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Received</th>
-                    <th scope="col">Event ID</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Status</th>
+                    <th scope="col">{t('colReceived')}</th>
+                    <th scope="col">{t('colEventId')}</th>
+                    <th scope="col">{t('colEvent')}</th>
+                    <th scope="col">{t('colStatus')}</th>
                     <th scope="col">HMAC</th>
                     <th scope="col" className="num">
-                      Amount
+                      {t('colAmount')}
                     </th>
                     <th scope="col">Details / Error</th>
                   </tr>
@@ -297,7 +308,7 @@ export function WebhooksTab({
                   {data.items.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="empty">
-                        No webhooks match these filters.
+                        {t('noWebhooksMatch')}
                       </td>
                     </tr>
                   ) : (
@@ -318,25 +329,32 @@ export function WebhooksTab({
                           }
                         }}
                       >
-                        <td title={dateTimeFormat.format(new Date(wh.receivedAt))}>
-                          {relativeTime(wh.receivedAt)}
+                        <td
+                          data-label={t('colReceived')}
+                          title={dateTimeFormat.format(new Date(wh.receivedAt))}
+                        >
+                          {relativeTime(wh.receivedAt, lang)}
                         </td>
-                        <td className="mono">{wh.externalEventId}</td>
-                        <td className="mono">{wh.eventType}</td>
-                        <td>
-                          <WebhookStatusPill status={wh.status} />
+                        <td data-label={t('colEventId')} className="mono">
+                          {wh.externalEventId}
                         </td>
-                        <td>
+                        <td data-label={t('colEvent')} className="mono">
+                          {wh.eventType}
+                        </td>
+                        <td data-label={t('colStatus')}>
+                          <WebhookStatusPill status={wh.status} t={t} />
+                        </td>
+                        <td data-label="HMAC">
                           <span
                             className={`pill-tag ${wh.signatureValid ? 'is-good' : 'is-critical'}`}
                           >
                             {wh.signatureValid ? 'Valid' : 'Invalid'}
                           </span>
                         </td>
-                        <td className="num">
+                        <td data-label={t('colAmount')} className="num">
                           {wh.amount !== null ? rupiahFormat.format(wh.amount) : '—'}
                         </td>
-                        <td className="wrap">
+                        <td data-label="Details" className="wrap">
                           {wh.errorMessage ?? (wh.donationId ? `Ref: ${wh.donationId}` : '—')}
                         </td>
                       </tr>
@@ -350,6 +368,7 @@ export function WebhooksTab({
               pageSize={data.pageSize}
               total={data.total}
               pageCount={data.pageCount}
+              t={t}
               onChange={setPage}
             />
           </>

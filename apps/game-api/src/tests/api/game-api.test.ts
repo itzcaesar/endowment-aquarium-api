@@ -734,4 +734,55 @@ describe('Game API HTTP contract', () => {
       await authedApp.close();
     }
   });
+
+  it('serves compressed dashboard assets, windowed stats, and admin SSE stream', async () => {
+    const store = new MemoryStore();
+    const adminToken = 'a'.repeat(64);
+    const adminApp = await createApp({
+      config: { ...config, adminDashboardToken: adminToken },
+      store,
+      donorDirectory: new FakeDonorDirectory(),
+    });
+    try {
+      const brFont = await adminApp.inject({
+        method: 'GET',
+        url: '/dashboard/fonts/AppleColorEmoji-subset.ttf',
+        headers: { 'accept-encoding': 'br' },
+      });
+      expect(brFont.statusCode).toBe(200);
+      expect(brFont.headers['content-encoding']).toBe('br');
+      expect(brFont.headers.vary).toContain('accept-encoding');
+
+      const stats7d = await adminApp.inject({
+        method: 'GET',
+        url: '/api/v1/admin/stats?window=7d',
+        headers: { 'x-admin-token': adminToken },
+      });
+      expect(stats7d.statusCode).toBe(200);
+      expect(stats7d.json().data.stats.activityWindow).toBe('7d');
+      expect(stats7d.json().data.stats.hourlyEvents).toHaveLength(7);
+
+      const unauthedStream = await adminApp.inject({
+        method: 'GET',
+        url: '/api/v1/admin/stream',
+      });
+      expect(unauthedStream.statusCode).toBe(401);
+
+      const address = await adminApp.listen({ host: '127.0.0.1', port: 0 });
+      const abort = new AbortController();
+      const res = await fetch(`${address}/api/v1/admin/stream`, {
+        headers: { 'x-admin-token': adminToken, accept: 'text/event-stream' },
+        signal: abort.signal,
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const reader = res.body!.getReader();
+      const firstChunk = await reader.read();
+      const text = new TextDecoder().decode(firstChunk.value);
+      expect(text).toContain('event: connected');
+      abort.abort();
+    } finally {
+      await adminApp.close();
+    }
+  });
 });

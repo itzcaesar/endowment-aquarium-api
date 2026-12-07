@@ -2,7 +2,14 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { buildQuery, type AdminClient } from '../api';
 import { TIER_LABELS, dateTimeFormat, describeChanges, relativeTime } from '../i18n';
-import type { AdminCatalog, AdminDonor, AdminFish, FishHistoryItem, Paginated } from '../types';
+import type {
+  AdminCatalog,
+  AdminDonor,
+  AdminFish,
+  FishHistoryItem,
+  Lang,
+  Paginated,
+} from '../types';
 import {
   AccessoryControl,
   ActivePill,
@@ -17,6 +24,8 @@ export function FishEditorDrawer({
   client,
   catalog,
   fishId,
+  lang = 'en',
+  t,
   onSaved,
   onOpenDonor,
   onToast,
@@ -24,6 +33,8 @@ export function FishEditorDrawer({
   client: AdminClient;
   catalog: AdminCatalog;
   fishId: string;
+  lang?: Lang;
+  t?: (key: string) => string;
   onSaved: () => void;
   onOpenDonor: (donorId: string) => void;
   onToast: (message: string, kind?: 'good' | 'critical') => void;
@@ -78,7 +89,7 @@ export function FishEditorDrawer({
       <div className="error-state" role="alert">
         <p className="error">{loadError}</p>
         <button type="button" className="secondary small" onClick={() => void loadFish()}>
-          Retry
+          {t?.('retry') ?? 'Retry'}
         </button>
       </div>
     );
@@ -155,27 +166,28 @@ export function FishEditorDrawer({
         </div>
 
         <p className="muted">
-          Owner: {fish.donor.name ?? 'Anonymous donor'}
+          {t?.('drawerOwner') ?? 'Owner'}:{' '}
+          {fish.donor.name ?? t?.('anonymousDonor') ?? 'Anonymous donor'}
           {fish.donor.nik ? (
             <>
               {' · '}
               <span className="mono">NIK {fish.donor.nik}</span>
-              <CopyButton value={fish.donor.nik} onCopied={(m) => onToast(m)} />
+              <CopyButton value={fish.donor.nik} t={t} onCopied={(m) => onToast(m)} />
             </>
           ) : (
             ''
           )}
           {fish.donor.email ? ` · ${fish.donor.email}` : ''} ·{' '}
           <button type="button" className="link" onClick={() => onOpenDonor(fish.donor.id)}>
-            Open donor
+            {t?.('drawerOpenDonor') ?? 'Open donor'}
           </button>{' '}
           · Slug <span className="mono">{fish.publicSlug}</span>
-          <CopyButton value={fish.publicSlug} onCopied={(m) => onToast(m)} /> · Created{' '}
-          {relativeTime(fish.createdAt)} · {fish.source}
+          <CopyButton value={fish.publicSlug} t={t} onCopied={(m) => onToast(m)} /> ·{' '}
+          {t?.('colCreated') ?? 'Created'} {relativeTime(fish.createdAt, lang)} · {fish.source}
         </p>
 
         <div className="field">
-          <label htmlFor="edit-fish-name">Display name</label>
+          <label htmlFor="edit-fish-name">{t?.('drawerDisplayName') ?? 'Display name'}</label>
           <input
             id="edit-fish-name"
             type="text"
@@ -184,12 +196,15 @@ export function FishEditorDrawer({
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
           />
-          <p className="hint">Shown as the fish label in Unity. Leave empty to use species name.</p>
+          <p className="hint">
+            {t?.('drawerDisplayNameHint') ??
+              'Shown as the fish label in Unity. Leave empty to use species name.'}
+          </p>
         </div>
 
         <div className="two-col">
           <div className="field">
-            <label htmlFor="edit-fish-species">Species</label>
+            <label htmlFor="edit-fish-species">{t?.('drawerSpecies') ?? 'Species'}</label>
             <select
               id="edit-fish-species"
               value={speciesCode}
@@ -203,15 +218,15 @@ export function FishEditorDrawer({
             </select>
           </div>
           <div className="field">
-            <label htmlFor="edit-fish-tier">Tier</label>
+            <label htmlFor="edit-fish-tier">{t?.('drawerTier') ?? 'Tier'}</label>
             <select
               id="edit-fish-tier"
               value={tierCode}
               onChange={(e) => setTierCode(e.target.value)}
             >
-              {catalog.tiers.map((t) => (
-                <option key={t.code} value={t.code}>
-                  {t.name}
+              {catalog.tiers.map((tier) => (
+                <option key={tier.code} value={tier.code}>
+                  {tier.name}
                 </option>
               ))}
             </select>
@@ -220,24 +235,26 @@ export function FishEditorDrawer({
 
         <div className="two-col">
           <div className="field">
-            <label htmlFor="edit-fish-color">Color</label>
+            <label htmlFor="edit-fish-color">{t?.('drawerColor') ?? 'Color'}</label>
             <ColorPickerControl id="edit-fish-color" value={colorCode} onChange={setColorCode} />
           </div>
           <div className="field">
-            <label htmlFor="edit-fish-accessory">Accessory</label>
+            <label htmlFor="edit-fish-accessory">{t?.('drawerAccessory') ?? 'Accessory'}</label>
             <AccessoryControl
               id="edit-fish-accessory"
               value={accessoryCode}
               presets={catalog.accessoryCodes}
               onChange={setAccessoryCode}
             />
-            <p className="hint">Supports presets or any custom Unity accessory code.</p>
+            <p className="hint">
+              {t?.('drawerAccessoryHint') ?? 'Supports presets or any custom Unity accessory code.'}
+            </p>
           </div>
         </div>
 
         <div className="field">
           <label htmlFor="edit-fish-hunger">
-            Hunger <output>{hunger}%</output>
+            {t?.('drawerHunger') ?? 'Hunger'} <output>{hunger}%</output>
           </label>
           <input
             id="edit-fish-hunger"
@@ -249,17 +266,20 @@ export function FishEditorDrawer({
             onChange={(e) => setHunger(Number(e.target.value))}
           />
           <p className="hint">
-            Changing hunger restarts decay now and starts the 4-hour feed cooldown.
+            {t?.('drawerHungerHint') ??
+              'Changing hunger restarts decay now and starts the 4-hour feed cooldown.'}
           </p>
         </div>
 
         <div className="field">
-          <label htmlFor="edit-fish-reason">Reason</label>
+          <label htmlFor="edit-fish-reason">{t?.('drawerReason') ?? 'Reason'}</label>
           <textarea
             id="edit-fish-reason"
             rows={2}
             maxLength={500}
-            placeholder="Why are you making this change? (saved in the audit log)"
+            placeholder={
+              t?.('drawerReasonHint') ?? 'Why are you making this change? (saved in the audit log)'
+            }
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
@@ -273,7 +293,9 @@ export function FishEditorDrawer({
 
         <div className="actions">
           <button type="submit" disabled={saving}>
-            {saving ? 'Saving…' : 'Save changes'}
+            {saving
+              ? (t?.('drawerSaving') ?? 'Saving…')
+              : (t?.('drawerSaveChanges') ?? 'Save changes')}
           </button>
           <button
             type="button"
@@ -281,11 +303,20 @@ export function FishEditorDrawer({
             disabled={saving || !fish.isActive || fish.hunger === 100}
             onClick={() => void handleQuickFeed()}
           >
-            Feed now (100%)
+            {t?.('drawerFeedNow') ?? 'Feed now (100%)'}
           </button>
           <ConfirmButton
-            label={fish.isActive ? 'Deactivate fish' : 'Reactivate fish'}
-            confirmLabel={fish.isActive ? 'Yes, deactivate' : 'Yes, reactivate'}
+            label={
+              fish.isActive
+                ? (t?.('drawerDeactivateFish') ?? 'Deactivate fish')
+                : (t?.('drawerReactivateFish') ?? 'Reactivate fish')
+            }
+            confirmLabel={
+              fish.isActive
+                ? (t?.('drawerConfirmDeactivateFish') ?? 'Yes, deactivate')
+                : (t?.('drawerConfirmReactivateFish') ?? 'Yes, reactivate')
+            }
+            t={t}
             tone={fish.isActive ? 'danger' : 'primary'}
             onConfirm={async () => {
               try {
@@ -305,11 +336,11 @@ export function FishEditorDrawer({
       </form>
 
       <section className="section history">
-        <h3>History</h3>
+        <h3>{t?.('drawerHistory') ?? 'History'}</h3>
         {!history ? (
-          <p className="muted">Loading history…</p>
+          <p className="muted">{t?.('drawerLoadingHistory') ?? 'Loading history…'}</p>
         ) : history.length === 0 ? (
-          <p className="muted">No history yet.</p>
+          <p className="muted">{t?.('drawerNoHistory') ?? 'No history yet.'}</p>
         ) : (
           <ol className="timeline">
             {history.map((item, idx) => (
@@ -317,7 +348,7 @@ export function FishEditorDrawer({
                 <div className="timeline-head">
                   <strong className="mono">{item.type}</strong>
                   <span className="muted" title={dateTimeFormat.format(new Date(item.at))}>
-                    {relativeTime(item.at)}
+                    {relativeTime(item.at, lang)}
                   </span>
                 </div>
                 <div className="muted">
@@ -325,7 +356,11 @@ export function FishEditorDrawer({
                     ? `Admin · ${describeChanges(item.details)}`
                     : describeChanges(item.details)}
                 </div>
-                {item.reason && <div className="muted">Reason: {item.reason}</div>}
+                {item.reason && (
+                  <div className="muted">
+                    {t?.('drawerReason') ?? 'Reason'}: {item.reason}
+                  </div>
+                )}
               </li>
             ))}
           </ol>
@@ -339,6 +374,7 @@ export function FishCreatorDrawer({
   client,
   catalog,
   presetDonor,
+  t,
   onCreated,
   onToast,
 }: {
@@ -350,6 +386,7 @@ export function FishCreatorDrawer({
     nik: string | null;
     publicSlug?: string | null;
   } | null;
+  t?: (key: string) => string;
   onCreated: (fishId: string) => void;
   onToast: (message: string, kind?: 'good' | 'critical') => void;
 }) {
@@ -478,7 +515,7 @@ export function FishCreatorDrawer({
 
       <div className="two-col">
         <div className="field">
-          <label htmlFor="new-fish-species">Species</label>
+          <label htmlFor="new-fish-species">{t?.('drawerSpecies') ?? 'Species'}</label>
           <select
             id="new-fish-species"
             value={speciesCode}
@@ -492,12 +529,12 @@ export function FishCreatorDrawer({
           </select>
         </div>
         <div className="field">
-          <label htmlFor="new-fish-tier">Tier</label>
+          <label htmlFor="new-fish-tier">{t?.('drawerTier') ?? 'Tier'}</label>
           <select id="new-fish-tier" value={tierCode} onChange={(e) => setTierCode(e.target.value)}>
             <option value="">Species default</option>
-            {catalog.tiers.map((t) => (
-              <option key={t.code} value={t.code}>
-                {t.name}
+            {catalog.tiers.map((tier) => (
+              <option key={tier.code} value={tier.code}>
+                {tier.name}
               </option>
             ))}
           </select>
@@ -506,7 +543,7 @@ export function FishCreatorDrawer({
       </div>
 
       <div className="field">
-        <label htmlFor="new-fish-name">Display name</label>
+        <label htmlFor="new-fish-name">{t?.('drawerDisplayName') ?? 'Display name'}</label>
         <input
           id="new-fish-name"
           type="text"
@@ -519,11 +556,11 @@ export function FishCreatorDrawer({
 
       <div className="two-col">
         <div className="field">
-          <label htmlFor="new-fish-color">Color</label>
+          <label htmlFor="new-fish-color">{t?.('drawerColor') ?? 'Color'}</label>
           <ColorPickerControl id="new-fish-color" value={colorCode} onChange={setColorCode} />
         </div>
         <div className="field">
-          <label htmlFor="new-fish-accessory">Accessory</label>
+          <label htmlFor="new-fish-accessory">{t?.('drawerAccessory') ?? 'Accessory'}</label>
           <AccessoryControl
             id="new-fish-accessory"
             value={accessoryCode}
@@ -534,7 +571,7 @@ export function FishCreatorDrawer({
       </div>
 
       <div className="field">
-        <label htmlFor="new-fish-reason">Reason</label>
+        <label htmlFor="new-fish-reason">{t?.('drawerReason') ?? 'Reason'}</label>
         <textarea
           id="new-fish-reason"
           rows={2}
@@ -553,7 +590,7 @@ export function FishCreatorDrawer({
 
       <div className="actions">
         <button type="submit" disabled={saving}>
-          {saving ? 'Saving…' : 'Create fish'}
+          {saving ? (t?.('drawerSaving') ?? 'Saving…') : (t?.('drawerCreateFish') ?? 'Create fish')}
         </button>
       </div>
     </form>

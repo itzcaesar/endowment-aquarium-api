@@ -35,11 +35,12 @@ import type {
   DonorSyncInput,
   FeedFishResult,
   IssuedAccessToken,
+  StatsWindow,
   StoreStats,
   SyncedDonor,
   WebhookProcessingResult,
 } from './types.js';
-import { hourlyBucketsFromAggregates } from '../modules/dashboard/hourly-buckets.js';
+import { eventBucketsFromAggregates } from '../modules/dashboard/hourly-buckets.js';
 
 type AppDatabase = PostgresJsDatabase<typeof schema>;
 type AppTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
@@ -144,8 +145,8 @@ export class PostgresStore implements AppStore {
     at: number;
     byTier: Map<TierCode, string>;
   } | null = null;
-  private statsCache: { at: number; value: StoreStats } | null = null;
-  private statsInflight: Promise<StoreStats> | null = null;
+  private readonly statsCache = new Map<StatsWindow, { at: number; value: StoreStats }>();
+  private readonly statsInflight = new Map<StatsWindow, Promise<StoreStats>>();
   private readonly bigAquariumCache = new Map<number, { at: number; value: BigAquarium }>();
 
   public constructor(private readonly connection: DatabaseConnection) {}
@@ -154,12 +155,16 @@ export class PostgresStore implements AppStore {
     await this.connection.close();
   }
 
+  public invalidateStatsCache(): void {
+    this.statsCache.clear();
+  }
+
   private get db(): AppDatabase {
     return this.connection.db;
   }
 
   private invalidateCaches(): void {
-    this.statsCache = null;
+    this.statsCache.clear();
     this.bigAquariumCache.clear();
   }
 
@@ -648,31 +653,47 @@ export class PostgresStore implements AppStore {
     return synced;
   }
 
-  public async getStats(now: Date): Promise<StoreStats> {
+  public async getStats(now: Date, window: StatsWindow = '24h'): Promise<StoreStats> {
     const nowMs = Date.now();
-    if (this.statsCache && nowMs - this.statsCache.at < STATS_CACHE_TTL_MS) {
-      return this.statsCache.value;
+    const cached = this.statsCache.get(window);
+    if (cached && nowMs - cached.at < STATS_CACHE_TTL_MS) {
+      return cached.value;
     }
-    if (this.statsInflight) {
-      return this.statsInflight;
+    const inflight = this.statsInflight.get(window);
+    if (inflight) {
+      return inflight;
     }
 
-    const run = this.computeStats(now)
+    const run = this.computeStats(now, window)
       .then((value) => {
-        this.statsCache = { at: Date.now(), value };
+        this.statsCache.set(window, { at: Date.now(), value });
         return value;
       })
       .finally(() => {
-        this.statsInflight = null;
+        this.statsInflight.delete(window);
       });
-    this.statsInflight = run;
+    this.statsInflight.set(window, run);
     return run;
   }
 
-  private async computeStats(now: Date): Promise<StoreStats> {
+  private async computeStats(now: Date, window: StatsWindow): Promise<StoreStats> {
     const sqlClient = this.connection.sql;
     const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-    const windowStart = new Date(now.getTime() - 25 * 60 * 60 * 1000).toISOString();
+    const lookbackHours = window === '24h' ? 25 : window === '7d' ? 8 * 24 : 31 * 24;
+    const windowStart = new Date(now.getTime() - lookbackHours * 60 * 60 * 1000).toISOString();
+    const bucketsQuery =
+      window === '24h'
+        ? sqlClient<{ bucket: Date | string; count: number }[]>`
+            select date_trunc('hour', created_at) as bucket, count(*)::int as count
+            from game_events
+            where created_at >= ${windowStart}::timestamptz
+            group by 1`
+        : sqlClient<{ bucket: Date | string; count: number }[]>`
+            select (date_trunc('day', created_at at time zone 'UTC') at time zone 'UTC') as bucket,
+                   count(*)::int as count
+            from game_events
+            where created_at >= ${windowStart}::timestamptz
+            group by 1`;
     const [donorRows, tierRows, donationRows, webhookRows, pointRows, hourlyRows, recentRows] =
       await Promise.all([
         sqlClient<{ total: number; nik_synced: number; synced_24h: number; total_idr: string }[]>`
@@ -695,11 +716,7 @@ export class PostgresStore implements AppStore {
           from webhook_events group by status`,
         sqlClient<{ points: string }[]>`
           select coalesce(sum(points), 0)::text as points from player_inventory`,
-        sqlClient<{ bucket: Date | string; count: number }[]>`
-          select date_trunc('hour', created_at) as bucket, count(*)::int as count
-          from game_events
-          where created_at >= ${windowStart}::timestamptz
-          group by 1`,
+        bucketsQuery,
         sqlClient<
           {
             id: string;
@@ -743,7 +760,8 @@ export class PostgresStore implements AppStore {
       },
       inventoryPoints: safeInt(pointRows[0]?.points ?? '0'),
       totalDonationIdr: safeInt(donors?.total_idr ?? '0'),
-      hourlyEvents: hourlyBucketsFromAggregates(now, hourlyRows),
+      activityWindow: window,
+      hourlyEvents: eventBucketsFromAggregates(now, window, hourlyRows),
       recentEvents: recentRows.map((row) => ({
         id: safeCursor(row.id),
         eventType: row.event_type,

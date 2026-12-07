@@ -1,26 +1,36 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 
 import { createAdminClient } from './api';
-import { AuditDetailDrawer, AuditTab } from './components/AuditTab';
-import { DonationsTab } from './components/DonationsTab';
-import { DonorDetailDrawer, SyncNikDrawer } from './components/DonorDrawers';
-import { DonorsTab } from './components/DonorsTab';
-import { FishCreatorDrawer, FishEditorDrawer } from './components/FishDrawers';
-import { FishTab } from './components/FishTab';
+import { LiquidGlassSurface, OceanBackdrop } from './components/LiquidGlass';
 import { OverviewTab } from './components/OverviewTab';
 import {
+  ChevronDownIcon,
   CloseIcon,
   Drawer,
+  DrawerSkeleton,
+  ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
   IosSwitch,
-  MenuIcon,
+  LockIcon,
+  LogOutIcon,
   MoonIcon,
   NavIcon,
   RefreshIcon,
+  SearchIcon,
+  ShieldCheckIcon,
   SunIcon,
+  TableSkeleton,
 } from './components/UiPrimitives';
-import { WebhookDetailDrawer, WebhooksTab } from './components/WebhooksTab';
 import { STRINGS, timeFormat } from './i18n';
 import type {
   AdminCatalog,
@@ -32,10 +42,45 @@ import type {
   DonorFilters,
   FishFilters,
   Lang,
+  StatsWindow,
+  StreamStatus,
   TabId,
   Theme,
   WebhookFilters,
 } from './types';
+
+const FishTab = lazy(() => import('./components/FishTab').then((m) => ({ default: m.FishTab })));
+const DonorsTab = lazy(() =>
+  import('./components/DonorsTab').then((m) => ({ default: m.DonorsTab })),
+);
+const DonationsTab = lazy(() =>
+  import('./components/DonationsTab').then((m) => ({ default: m.DonationsTab })),
+);
+const WebhooksTab = lazy(() =>
+  import('./components/WebhooksTab').then((m) => ({ default: m.WebhooksTab })),
+);
+const AuditTab = lazy(() => import('./components/AuditTab').then((m) => ({ default: m.AuditTab })));
+const FishEditorDrawer = lazy(() =>
+  import('./components/FishDrawers').then((m) => ({ default: m.FishEditorDrawer })),
+);
+const FishCreatorDrawer = lazy(() =>
+  import('./components/FishDrawers').then((m) => ({ default: m.FishCreatorDrawer })),
+);
+const DonorDetailDrawer = lazy(() =>
+  import('./components/DonorDrawers').then((m) => ({ default: m.DonorDetailDrawer })),
+);
+const SyncNikDrawer = lazy(() =>
+  import('./components/DonorDrawers').then((m) => ({ default: m.SyncNikDrawer })),
+);
+const WebhookDetailDrawer = lazy(() =>
+  import('./components/WebhooksTab').then((m) => ({ default: m.WebhookDetailDrawer })),
+);
+const AuditDetailDrawer = lazy(() =>
+  import('./components/AuditTab').then((m) => ({ default: m.AuditDetailDrawer })),
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
 
 const TOKEN_KEY = 'aquarium-admin-token';
 const ACTOR_KEY = 'aquarium-admin-actor';
@@ -126,8 +171,12 @@ export function App() {
   });
 
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [activityWindow, setActivityWindow] = useState<StatsWindow>('24h');
+  const [streamStatus, setStreamStatus] = useState<StreamStatus>('off');
   const [refreshing, setRefreshing] = useState(false);
   const [overviewData, setOverviewData] = useState<DashboardStatsResponse | null>(null);
   const [exhibition, setExhibition] = useState<BigAquariumResponse | null>(null);
@@ -168,6 +217,7 @@ export function App() {
   const skipInitialStatsRef = useRef(false);
   const tokenRef = useRef(token);
   const actorRef = useRef(actor);
+  const loadStatsRef = useRef<(win?: StatsWindow) => Promise<void>>(async () => {});
   tokenRef.current = token;
   actorRef.current = actor;
 
@@ -213,7 +263,7 @@ export function App() {
     setToken(null);
     writeSession(TOKEN_KEY, null);
     setDrawer({ kind: 'none' });
-    setSidebarOpen(false);
+    setAccountMenuOpen(false);
     setGateError(message ?? 'Your admin session expired. Enter the token again.');
   }, []);
 
@@ -238,42 +288,47 @@ export function App() {
     }
   }, []);
 
-  const loadStats = useCallback(async () => {
-    if (!tokenRef.current) return;
-    setRefreshing(true);
-    try {
-      const res = await fetch('/api/v1/admin/stats', {
-        headers: { 'x-admin-token': tokenRef.current, accept: 'application/json' },
-        cache: 'no-store',
-      });
-      const body = (await res.json().catch(() => null)) as {
-        data?: DashboardStatsResponse;
-        error?: { message?: string };
-      } | null;
+  const loadStats = useCallback(
+    async (windowOverride?: StatsWindow) => {
+      if (!tokenRef.current) return;
+      const win = windowOverride ?? activityWindow;
+      setRefreshing(true);
+      try {
+        const res = await fetch(`/api/v1/admin/stats?window=${win}`, {
+          headers: { 'x-admin-token': tokenRef.current, accept: 'application/json' },
+          cache: 'no-store',
+        });
+        const body = (await res.json().catch(() => null)) as {
+          data?: DashboardStatsResponse;
+          error?: { message?: string };
+        } | null;
 
-      if (res.status === 401) {
-        handleUnauthorized('That token was rejected.');
-        return;
-      }
-      if (!res.ok || !body?.data) {
-        const message = body?.error?.message ?? `Request failed (${res.status})`;
-        if (res.status === 503) {
-          handleUnauthorized(message);
+        if (res.status === 401) {
+          handleUnauthorized('That token was rejected.');
           return;
         }
-        setBannerError(message);
-        return;
+        if (!res.ok || !body?.data) {
+          const message = body?.error?.message ?? `Request failed (${res.status})`;
+          if (res.status === 503) {
+            handleUnauthorized(message);
+            return;
+          }
+          setBannerError(message);
+          return;
+        }
+        setBannerError('');
+        setOverviewData(body.data);
+        setGateError('');
+        void loadExhibition();
+      } catch {
+        setBannerError('Cannot reach the Game API. Retrying automatically.');
+      } finally {
+        setRefreshing(false);
       }
-      setBannerError('');
-      setOverviewData(body.data);
-      setGateError('');
-      void loadExhibition();
-    } catch {
-      setBannerError('Cannot reach the Game API. Retrying automatically.');
-    } finally {
-      setRefreshing(false);
-    }
-  }, [handleUnauthorized, loadExhibition]);
+    },
+    [activityWindow, handleUnauthorized, loadExhibition],
+  );
+  loadStatsRef.current = loadStats;
 
   const ensureCatalog = useCallback(async (): Promise<AdminCatalog | null> => {
     if (catalog) return catalog;
@@ -309,23 +364,58 @@ export function App() {
   }, [token, autoRefresh, activeTab, drawer.kind, loadStats]);
 
   useEffect(() => {
+    if (!token || !autoRefresh) {
+      setStreamStatus('off');
+      return;
+    }
+    return client.subscribeStream(() => {
+      if (!document.hidden) {
+        void loadStatsRef.current();
+        setRefreshSignal((s) => s + 1);
+      }
+    }, setStreamStatus);
+  }, [token, autoRefresh, client]);
+
+  useEffect(() => {
+    if (!token) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setAccountMenuOpen(false);
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [token]);
+
+  useEffect(() => {
     const onHash = () => setActiveTab(initialTab());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
   useEffect(() => {
-    if (!sidebarOpen || drawer.kind !== 'none') return;
+    if (!accountMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSidebarOpen(false);
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [sidebarOpen, drawer.kind]);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [accountMenuOpen]);
 
   const switchTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
-    setSidebarOpen(false);
+    setAccountMenuOpen(false);
     if (window.location.hash !== `#${tab}`) window.location.hash = tab;
   }, []);
 
@@ -413,7 +503,7 @@ export function App() {
   async function handleSignIn(e: FormEvent) {
     e.preventDefault();
     const nextToken = gateTokenInput.trim();
-    const nextActor = gateActorInput.trim().slice(0, 32);
+    const nextActor = gateActorInput.trim().slice(0, 48);
     if (!nextToken) return;
 
     setSigningIn(true);
@@ -456,7 +546,7 @@ export function App() {
     setToken(null);
     setOverviewData(null);
     setDrawer({ kind: 'none' });
-    setSidebarOpen(false);
+    setAccountMenuOpen(false);
     writeSession(TOKEN_KEY, null);
   }
 
@@ -495,14 +585,28 @@ export function App() {
   if (!token) {
     return (
       <div className="gate-shell">
-        <form className="gate-card" onSubmit={(e) => void handleSignIn(e)}>
+        <OceanBackdrop />
+        <form className="gate-card liquid-glass-surface" onSubmit={(e) => void handleSignIn(e)}>
           <div className="gate-header">
-            <img src="/dashboard/icon.svg" alt="" className="brand-mark" width={44} height={44} />
+            <img
+              src="/dashboard/icon.svg"
+              alt=""
+              className="brand-mark is-gate"
+              width={48}
+              height={48}
+            />
+            <span className="gate-pill">
+              <ShieldCheckIcon />
+              <span>Tel-U Endowment Ops</span>
+            </span>
             <h1>{t('gateTitle')}</h1>
             <p className="muted">{t('gateDesc')}</p>
           </div>
           <div className="field">
-            <label htmlFor="gate-token">{t('adminTokenLabel')}</label>
+            <label htmlFor="gate-token" className="label-with-icon">
+              <LockIcon />
+              <span>{t('adminTokenLabel')}</span>
+            </label>
             <div className="token-input-wrap">
               <input
                 id="gate-token"
@@ -538,8 +642,8 @@ export function App() {
               id="gate-actor"
               type="text"
               autoComplete="name"
-              maxLength={32}
-              placeholder="e.g. Caesar"
+              maxLength={48}
+              placeholder="e.g. Muhammad Caesar"
               value={gateActorInput}
               disabled={signingIn}
               onChange={(e) => setGateActorInput(e.target.value)}
@@ -555,7 +659,7 @@ export function App() {
             {signingIn ? t('verifying') : t('openDashboard')}
           </button>
           <div className="gate-top-actions">
-            <div className="segmented" role="group" aria-label="Language">
+            <div className="segmented glass-segmented" role="group" aria-label="Language">
               <button
                 type="button"
                 className="seg-btn"
@@ -587,71 +691,64 @@ export function App() {
     );
   }
 
+  const operatorLabel = actor || t('adminSession');
+  const operatorInitial = operatorLabel.trim().charAt(0).toUpperCase() || 'A';
+
   return (
     <div className="shell">
+      <OceanBackdrop />
       <a href="#main-content" className="skip-link">
         {t('skipToContent')}
       </a>
 
-      <div
-        className={`sidebar-backdrop ${sidebarOpen ? 'is-open' : ''}`}
-        aria-hidden="true"
-        onClick={() => setSidebarOpen(false)}
-      />
+      <header className="topbar-dock">
+        <div className="topbar-inner">
+          <LiquidGlassSurface className="glass-capsule brand-island">
+            <div className="mac-lights" aria-hidden="true">
+              <span className="mac-dot is-close" />
+              <span className="mac-dot is-min" />
+              <span className="mac-dot is-max" />
+            </div>
+            <img src="/dashboard/icon.svg" alt="" className="brand-mark" width={28} height={28} />
+            <div className="brand-meta">
+              <div className="brand-title">{t('brandTitle')}</div>
+              <div className="brand-sub">Aquarium Ops</div>
+            </div>
+            {overviewData && (
+              <span
+                className={`env-badge ${isMock ? 'is-mock' : 'is-prod'}`}
+                title={isMock ? t('mockEnv') : t('prodEnv')}
+              >
+                <span className="dot" aria-hidden="true" />
+                <span>{isMock ? 'Mock' : 'Prod'}</span>
+              </span>
+            )}
+          </LiquidGlassSurface>
 
-      <aside
-        id="app-sidebar"
-        className={`sidebar ${sidebarOpen ? 'is-open' : ''}`}
-        aria-label="Sidebar"
-      >
-        <div className="sidebar-brand">
-          <img src="/dashboard/icon.svg" alt="" className="brand-mark" width={34} height={34} />
-          <div className="brand-meta">
-            <div className="brand-title">{t('brandTitle')}</div>
-            <div className="brand-sub">Aquarium Ops</div>
-          </div>
-          <button
-            type="button"
-            className="secondary small sidebar-close-btn"
-            aria-label={t('closeNav')}
-            onClick={() => setSidebarOpen(false)}
+          <LiquidGlassSurface
+            as="nav"
+            className="glass-capsule nav-island"
+            aria-label="Dashboard sections"
           >
-            <CloseIcon />
-          </button>
-        </div>
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="glass-nav-item"
+                aria-current={activeTab === item.id ? 'page' : undefined}
+                onClick={() => switchTab(item.id)}
+              >
+                <NavIcon tab={item.id} />
+                <span>{item.label}</span>
+                {item.id === 'webhooks' && failedWebhooksCount > 0 && (
+                  <span className="nav-badge">{failedWebhooksCount}</span>
+                )}
+              </button>
+            ))}
+          </LiquidGlassSurface>
 
-        {overviewData && (
-          <div className={`env-pill ${isMock ? 'is-mock' : 'is-prod'}`}>
-            <span
-              className="dot"
-              aria-hidden="true"
-              style={{ background: isMock ? 'var(--amber-bright)' : 'var(--green-bright)' }}
-            />
-            <span>{isMock ? t('mockEnv') : t('prodEnv')}</span>
-          </div>
-        )}
-
-        <nav className="sidebar-nav" aria-label="Dashboard sections">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="nav-item"
-              aria-current={activeTab === item.id ? 'page' : undefined}
-              onClick={() => switchTab(item.id)}
-            >
-              <NavIcon tab={item.id} />
-              <span>{item.label}</span>
-              {item.id === 'webhooks' && failedWebhooksCount > 0 && (
-                <span className="nav-badge">{failedWebhooksCount}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-footer">
-          <div className="sidebar-prefs">
-            <div className="segmented" role="group" aria-label="Language">
+          <LiquidGlassSurface className="glass-capsule controls-island">
+            <div className="segmented glass-segmented" role="group" aria-label="Language">
               <button
                 type="button"
                 className="seg-btn"
@@ -669,69 +766,156 @@ export function App() {
                 ID
               </button>
             </div>
+
             <button
               type="button"
-              className="secondary small"
+              className="glass-icon-btn"
+              aria-label={`${t('quickOpenTitle')} (⌘K / Ctrl+K)`}
+              title={`${t('quickOpenTitle')} (⌘K / Ctrl+K)`}
+              onClick={() => setPaletteOpen(true)}
+            >
+              <SearchIcon />
+            </button>
+
+            <button
+              type="button"
+              className="glass-icon-btn"
+              aria-label={theme === 'dark' ? t('themeLight') : t('themeDark')}
+              title={theme === 'dark' ? t('themeLight') : t('themeDark')}
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
             >
               {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-              <span>{theme === 'dark' ? t('themeLight') : t('themeDark')}</span>
             </button>
-          </div>
 
-          <a
-            href="/docs/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="button-link secondary small"
-          >
-            {t('apiDocs')} ↗
-          </a>
+            <div className="account-menu-wrap" ref={accountMenuRef}>
+              <button
+                type="button"
+                className="operator-trigger"
+                aria-expanded={accountMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setAccountMenuOpen((open) => !open)}
+              >
+                <span className="operator-avatar" aria-hidden="true">
+                  {operatorInitial}
+                </span>
+                <span className="operator-trigger-name">{operatorLabel}</span>
+                <ChevronDownIcon
+                  className={`operator-chevron ${accountMenuOpen ? 'is-open' : ''}`}
+                />
+              </button>
 
-          <div className="operator-card">
-            <div className="operator-info">
-              <div className="operator-name">{actor || t('adminSession')}</div>
-              <div className="operator-role">{t('authenticated')}</div>
+              {accountMenuOpen && (
+                <div className="glass-popover" role="menu" aria-label="Account menu">
+                  <div className="popover-header">
+                    <span className="operator-avatar is-lg" aria-hidden="true">
+                      {operatorInitial}
+                    </span>
+                    <div className="popover-identity">
+                      <div className="popover-name">{operatorLabel}</div>
+                      <div className="popover-role">
+                        <ShieldCheckIcon className="popover-verified-icon" />
+                        <span>{t('authenticated')}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {overviewData && (
+                    <div className={`env-pill popover-env ${isMock ? 'is-mock' : 'is-prod'}`}>
+                      <span
+                        className="dot"
+                        aria-hidden="true"
+                        style={{
+                          background: isMock ? 'var(--amber-bright)' : 'var(--green-bright)',
+                        }}
+                      />
+                      <span>{isMock ? t('mockEnv') : t('prodEnv')}</span>
+                    </div>
+                  )}
+
+                  <div className="popover-mobile-lang">
+                    <div className="segmented glass-segmented" role="group" aria-label="Language">
+                      <button
+                        type="button"
+                        className="seg-btn"
+                        aria-pressed={lang === 'en'}
+                        onClick={() => setLang('en')}
+                      >
+                        EN
+                      </button>
+                      <button
+                        type="button"
+                        className="seg-btn"
+                        aria-pressed={lang === 'id'}
+                        onClick={() => setLang('id')}
+                      >
+                        ID
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="popover-sep" />
+
+                  <a
+                    href="/docs/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    role="menuitem"
+                    className="popover-item"
+                    onClick={() => setAccountMenuOpen(false)}
+                  >
+                    <span>{t('apiDocs')}</span>
+                    <ExternalLinkIcon />
+                  </a>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="popover-item is-danger"
+                    onClick={handleSignOut}
+                  >
+                    <span>{t('signOut')}</span>
+                    <LogOutIcon />
+                  </button>
+                </div>
+              )}
             </div>
-            <button type="button" className="ghost small" onClick={handleSignOut}>
-              {t('signOut')}
-            </button>
-          </div>
+          </LiquidGlassSurface>
         </div>
-      </aside>
+      </header>
 
-      <div className="workspace">
-        <header className="toolbar">
-          <div className="toolbar-left">
-            <button
-              type="button"
-              className="secondary small mobile-menu-btn"
-              aria-label={t('menu')}
-              aria-expanded={sidebarOpen}
-              aria-controls="app-sidebar"
-              onClick={() => setSidebarOpen(true)}
-            >
-              <MenuIcon />
-              <span>{t('menu')}</span>
-            </button>
-            <h1 className="toolbar-title">{activeTitle}</h1>
+      <main id="main-content" className="content" tabIndex={-1}>
+        <div className="page-header">
+          <div className="page-header-left">
+            <div className="page-title-row">
+              <span className="page-title-icon" aria-hidden="true">
+                <NavIcon tab={activeTab} />
+              </span>
+              <h1 className="page-title">{activeTitle}</h1>
+            </div>
+            <p className="page-subtitle">{t('brandSub')}</p>
           </div>
 
-          <div className="toolbar-actions">
-            <span className="sync-status" aria-live="polite">
+          <div className="page-header-actions">
+            <span className="sync-status glass-pill" aria-live="polite">
               <span className={`sync-dot ${syncTone}`} aria-hidden="true" />
               <span className="sync-stamp">
                 {overviewData
-                  ? `${t('updated')} ${timeFormat.format(new Date(overviewData.generatedAt))}`
+                  ? `${streamStatus === 'live' ? `${t('liveStream')} · ` : ''}${t('updated')} ${timeFormat.format(new Date(overviewData.generatedAt))}`
                   : t('loading')}
               </span>
             </span>
             {activeTab === 'overview' && (
-              <IosSwitch checked={autoRefresh} label={t('autoRefresh')} onChange={setAutoRefresh} />
+              <div className="glass-pill switch-pill">
+                <IosSwitch
+                  checked={autoRefresh}
+                  label={t('autoRefresh')}
+                  onChange={setAutoRefresh}
+                />
+              </div>
             )}
             <button
               type="button"
-              className="secondary small"
+              className="secondary small refresh-pill"
               aria-busy={refreshing}
               onClick={() => {
                 void loadStats();
@@ -742,96 +926,145 @@ export function App() {
               <span>{t('refresh')}</span>
             </button>
           </div>
-        </header>
+        </div>
+        {bannerError && (
+          <div className="banner" role="alert">
+            <span>{bannerError}</span>
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => {
+                void loadStats();
+                setRefreshSignal((s) => s + 1);
+              }}
+            >
+              {t('retry')}
+            </button>
+          </div>
+        )}
 
-        <main id="main-content" className="content" tabIndex={-1}>
-          {bannerError && (
-            <div className="banner" role="alert">
-              <span>{bannerError}</span>
-              <button
-                type="button"
-                className="secondary small"
-                onClick={() => {
-                  void loadStats();
-                  setRefreshSignal((s) => s + 1);
-                }}
-              >
-                {t('retry')}
-              </button>
-            </div>
-          )}
+        {activeTab === 'overview' && (
+          <OverviewTab
+            data={overviewData}
+            exhibition={exhibition}
+            lang={lang}
+            activityWindow={activityWindow}
+            onChangeWindow={(win) => {
+              setActivityWindow(win);
+              void loadStats(win);
+            }}
+            t={t}
+            onReloadExhibition={() => void loadExhibition()}
+            onNavigate={handleNavigate}
+            onOpenFish={(fishId) => void openFishEditor(fishId)}
+          />
+        )}
 
-          {activeTab === 'overview' && (
-            <OverviewTab
-              data={overviewData}
-              exhibition={exhibition}
-              t={t}
-              onReloadExhibition={() => void loadExhibition()}
-              onNavigate={handleNavigate}
-              onOpenFish={(fishId) => void openFishEditor(fishId)}
-            />
-          )}
+        {activeTab !== 'overview' && (
+          <Suspense
+            fallback={
+              <div className="card">
+                <TableSkeleton columns={7} rows={6} />
+              </div>
+            }
+          >
+            {activeTab === 'fish' && (
+              <FishTab
+                client={client}
+                catalog={catalog}
+                filters={fishFilters}
+                lang={lang}
+                t={t}
+                refreshSignal={refreshSignal}
+                onChangeFilters={setFishFilters}
+                onOpenFish={(fishId) => void openFishEditor(fishId)}
+                onNewFish={() => void openFishCreator(null)}
+                onToast={showToast}
+              />
+            )}
 
-          {activeTab === 'fish' && (
-            <FishTab
-              client={client}
-              catalog={catalog}
-              filters={fishFilters}
-              refreshSignal={refreshSignal}
-              onChangeFilters={setFishFilters}
-              onOpenFish={(fishId) => void openFishEditor(fishId)}
-              onNewFish={() => void openFishCreator(null)}
-              onToast={showToast}
-            />
-          )}
+            {activeTab === 'donors' && (
+              <DonorsTab
+                client={client}
+                catalog={catalog}
+                filters={donorFilters}
+                lang={lang}
+                t={t}
+                refreshSignal={refreshSignal}
+                onChangeFilters={setDonorFilters}
+                onOpenDonor={(donorId) => void openDonorDetail(donorId)}
+                onSyncNik={() => setDrawer({ kind: 'sync-nik' })}
+                onToast={showToast}
+              />
+            )}
 
-          {activeTab === 'donors' && (
-            <DonorsTab
-              client={client}
-              catalog={catalog}
-              filters={donorFilters}
-              refreshSignal={refreshSignal}
-              onChangeFilters={setDonorFilters}
-              onOpenDonor={(donorId) => void openDonorDetail(donorId)}
-              onSyncNik={() => setDrawer({ kind: 'sync-nik' })}
-              onToast={showToast}
-            />
-          )}
+            {activeTab === 'donations' && (
+              <DonationsTab
+                client={client}
+                filters={donationFilters}
+                lang={lang}
+                t={t}
+                refreshSignal={refreshSignal}
+                onChangeFilters={setDonationFilters}
+                onOpenDonor={(donorId) => void openDonorDetail(donorId)}
+                onToast={showToast}
+              />
+            )}
 
-          {activeTab === 'donations' && (
-            <DonationsTab
-              client={client}
-              filters={donationFilters}
-              refreshSignal={refreshSignal}
-              onChangeFilters={setDonationFilters}
-              onOpenDonor={(donorId) => void openDonorDetail(donorId)}
-              onToast={showToast}
-            />
-          )}
+            {activeTab === 'webhooks' && (
+              <WebhooksTab
+                client={client}
+                filters={webhookFilters}
+                lang={lang}
+                t={t}
+                refreshSignal={refreshSignal}
+                onChangeFilters={setWebhookFilters}
+                onOpenWebhook={(webhook) => setDrawer({ kind: 'webhook-detail', webhook })}
+                onToast={showToast}
+              />
+            )}
 
-          {activeTab === 'webhooks' && (
-            <WebhooksTab
-              client={client}
-              filters={webhookFilters}
-              refreshSignal={refreshSignal}
-              onChangeFilters={setWebhookFilters}
-              onOpenWebhook={(webhook) => setDrawer({ kind: 'webhook-detail', webhook })}
-              onToast={showToast}
-            />
-          )}
+            {activeTab === 'audit' && (
+              <AuditTab
+                client={client}
+                lang={lang}
+                t={t}
+                refreshSignal={refreshSignal}
+                onOpenFish={(fishId) => void openFishEditor(fishId)}
+                onOpenDonor={(donorId) => void openDonorDetail(donorId)}
+                onOpenAudit={(entry) => setDrawer({ kind: 'audit-detail', entry })}
+                onToast={showToast}
+              />
+            )}
+          </Suspense>
+        )}
+      </main>
 
-          {activeTab === 'audit' && (
-            <AuditTab
-              client={client}
-              refreshSignal={refreshSignal}
-              onOpenFish={(fishId) => void openFishEditor(fishId)}
-              onOpenDonor={(donorId) => void openDonorDetail(donorId)}
-              onOpenAudit={(entry) => setDrawer({ kind: 'audit-detail', entry })}
-              onToast={showToast}
-            />
-          )}
-        </main>
-      </div>
+      <LiquidGlassSurface
+        as="nav"
+        className="mobile-bottom-dock glass-capsule"
+        aria-label="Mobile navigation"
+      >
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="mobile-dock-item"
+            aria-current={activeTab === item.id ? 'page' : undefined}
+            onClick={() => switchTab(item.id)}
+          >
+            <span className="mobile-dock-icon">
+              <NavIcon tab={item.id} />
+              {item.id === 'webhooks' && failedWebhooksCount > 0 && (
+                <span className="mobile-dock-badge">{failedWebhooksCount}</span>
+              )}
+            </span>
+            <span className="mobile-dock-label">
+              {item.id === 'audit' ? t('tabAuditShort') : item.label}
+            </span>
+          </button>
+        ))}
+      </LiquidGlassSurface>
 
       <Drawer
         open={drawer.kind !== 'none'}
@@ -839,76 +1072,117 @@ export function App() {
         closeLabel={t('close')}
         onClose={() => setDrawer({ kind: 'none' })}
       >
-        {drawer.kind === 'fish-edit' && catalog && (
-          <FishEditorDrawer
-            client={client}
-            catalog={catalog}
-            fishId={drawer.fishId}
-            onSaved={() => {
-              setRefreshSignal((s) => s + 1);
-              void loadStats();
-            }}
-            onOpenDonor={(donorId) => void openDonorDetail(donorId)}
-            onToast={showToast}
-          />
-        )}
-        {drawer.kind === 'fish-new' && catalog && (
-          <FishCreatorDrawer
-            client={client}
-            catalog={catalog}
-            presetDonor={drawer.presetDonor}
-            onCreated={(newFishId) => {
-              setRefreshSignal((s) => s + 1);
-              void loadStats();
-              setDrawer({ kind: 'fish-edit', fishId: newFishId });
-            }}
-            onToast={showToast}
-          />
-        )}
-        {drawer.kind === 'donor-detail' && catalog && (
-          <DonorDetailDrawer
-            client={client}
-            catalog={catalog}
-            donorId={drawer.donorId}
-            onSaved={() => {
-              setRefreshSignal((s) => s + 1);
-              void loadStats();
-            }}
-            onOpenFish={(fishId) => void openFishEditor(fishId)}
-            onAddFish={(donor) => void openFishCreator(donor)}
-            onToast={showToast}
-          />
-        )}
-        {drawer.kind === 'sync-nik' && (
-          <SyncNikDrawer
-            client={client}
-            onSynced={(donorId) => {
-              setRefreshSignal((s) => s + 1);
-              void loadStats();
-              void openDonorDetail(donorId);
-            }}
-            onToast={showToast}
-          />
-        )}
-        {drawer.kind === 'webhook-detail' && (
-          <WebhookDetailDrawer
-            webhook={drawer.webhook}
-            onSearchDonation={(donationRef) => {
-              setDrawer({ kind: 'none' });
-              handleNavigate('donations', { donations: { search: donationRef } });
-            }}
-            onToast={showToast}
-          />
-        )}
-        {drawer.kind === 'audit-detail' && (
-          <AuditDetailDrawer
-            entry={drawer.entry}
-            onOpenFish={(fishId) => void openFishEditor(fishId)}
-            onOpenDonor={(donorId) => void openDonorDetail(donorId)}
-            onToast={showToast}
-          />
-        )}
+        <Suspense fallback={<DrawerSkeleton />}>
+          {drawer.kind === 'fish-edit' && catalog && (
+            <FishEditorDrawer
+              client={client}
+              catalog={catalog}
+              fishId={drawer.fishId}
+              lang={lang}
+              t={t}
+              onSaved={() => {
+                setRefreshSignal((s) => s + 1);
+                void loadStats();
+              }}
+              onOpenDonor={(donorId) => void openDonorDetail(donorId)}
+              onToast={showToast}
+            />
+          )}
+          {drawer.kind === 'fish-new' && catalog && (
+            <FishCreatorDrawer
+              client={client}
+              catalog={catalog}
+              presetDonor={drawer.presetDonor}
+              t={t}
+              onCreated={(newFishId) => {
+                setRefreshSignal((s) => s + 1);
+                void loadStats();
+                setDrawer({ kind: 'fish-edit', fishId: newFishId });
+              }}
+              onToast={showToast}
+            />
+          )}
+          {drawer.kind === 'donor-detail' && catalog && (
+            <DonorDetailDrawer
+              client={client}
+              catalog={catalog}
+              donorId={drawer.donorId}
+              lang={lang}
+              t={t}
+              onSaved={() => {
+                setRefreshSignal((s) => s + 1);
+                void loadStats();
+              }}
+              onOpenFish={(fishId) => void openFishEditor(fishId)}
+              onAddFish={(donor) => void openFishCreator(donor)}
+              onToast={showToast}
+            />
+          )}
+          {drawer.kind === 'sync-nik' && (
+            <SyncNikDrawer
+              client={client}
+              t={t}
+              onSynced={(donorId) => {
+                setRefreshSignal((s) => s + 1);
+                void loadStats();
+                void openDonorDetail(donorId);
+              }}
+              onToast={showToast}
+            />
+          )}
+          {drawer.kind === 'webhook-detail' && (
+            <WebhookDetailDrawer
+              webhook={drawer.webhook}
+              t={t}
+              onSearchDonation={(donationRef) => {
+                setDrawer({ kind: 'none' });
+                handleNavigate('donations', { donations: { search: donationRef } });
+              }}
+              onToast={showToast}
+            />
+          )}
+          {drawer.kind === 'audit-detail' && (
+            <AuditDetailDrawer
+              entry={drawer.entry}
+              t={t}
+              onOpenFish={(fishId) => void openFishEditor(fishId)}
+              onOpenDonor={(donorId) => void openDonorDetail(donorId)}
+              onToast={showToast}
+            />
+          )}
+        </Suspense>
       </Drawer>
+
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
+            client={client}
+            theme={theme}
+            t={t}
+            onClose={() => setPaletteOpen(false)}
+            onNavigate={(tab) => switchTab(tab)}
+            onOpenFish={(fishId) => void openFishEditor(fishId)}
+            onOpenDonor={(donorId) => void openDonorDetail(donorId)}
+            onNewFish={() => void openFishCreator(null)}
+            onSyncNik={() => setDrawer({ kind: 'sync-nik' })}
+            onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            onToggleLang={() => setLang((prev) => (prev === 'en' ? 'id' : 'en'))}
+            onRefresh={() => {
+              void loadStats();
+              setRefreshSignal((s) => s + 1);
+            }}
+            onExportCsv={(kind) => {
+              void client
+                .downloadCsv(kind)
+                .then(() => showToast(t('exportDone')))
+                .catch((err) =>
+                  showToast(err instanceof Error ? err.message : 'Export failed', 'critical'),
+                );
+            }}
+          />
+        </Suspense>
+      )}
 
       {toastState && (
         <div

@@ -12,6 +12,10 @@ import type {
   TierCode,
 } from '@telu/contracts';
 
+import type { StatsWindow } from '../modules/dashboard/hourly-buckets.js';
+
+export type { StatsWindow };
+
 export interface DonorSyncInput {
   nik: string;
   name: string;
@@ -40,8 +44,9 @@ export interface StoreStats {
   };
   inventoryPoints: number;
   totalDonationIdr: number;
-  /** 24 hourly buckets, oldest first; `hour` is the bucket start (ISO). */
+  /** Activity buckets for the selected window (24 hourly or 7/30 daily); `hour` is bucket start ISO. */
   hourlyEvents: Array<{ hour: string; count: number }>;
+  activityWindow?: StatsWindow;
   recentEvents: Array<{
     id: number;
     eventType: string;
@@ -105,5 +110,6 @@ export interface AppStore {
   getInventory(donorId: string): Promise<Inventory>;
   updateInventory(donorId: string, input: InventoryUpdateInput, now: Date): Promise<Inventory>;
   purchaseAccessory(donorId: string, input: InventoryPurchaseInput, now: Date): Promise<Inventory>;
-  getStats(now: Date): Promise<StoreStats>;
+  getStats(now: Date, window?: StatsWindow): Promise<StoreStats>;
+  invalidateStatsCache?(): void;
 }

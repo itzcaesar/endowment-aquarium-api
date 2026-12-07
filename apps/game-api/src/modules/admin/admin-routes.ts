@@ -26,12 +26,14 @@ import {
 } from './admin-schemas.js';
 import { AdminService } from './admin-service.js';
 import { CSV_BOM, csvLine } from './csv.js';
+import type { AdminEventBus } from '../dashboard/admin-events.js';
 
 interface AdminRouteOptions {
   sql: Sql | null;
   store: AppStore;
   donorDirectory: DonorDirectory;
   adminToken: string | undefined;
+  eventBus?: AdminEventBus;
 }
 
 const idParams = z.object({ id: z.uuid() });
@@ -78,12 +80,16 @@ export async function registerAdminRoutes(
       typeof rawName === 'string'
         ? rawName
             .trim()
-            .replace(/[^\p{L}\p{N} ._-]/gu, '')
-            .slice(0, 32) || null
+            .replace(/[^\p{L}\p{N} ._@-]/gu, '')
+            .slice(0, 48) || null
         : null;
     return { ip: request.ip ?? null, name };
   };
   const id = (request: FastifyRequest) => parseInput(idParams, request.params).id;
+  const notifyMutation = (type: string, reason?: string) => {
+    options.store.invalidateStatsCache?.();
+    options.eventBus?.emit(type, reason);
+  };
 
   app.addHook('onSend', async (request, reply) => {
     if (request.url.startsWith('/api/v1/admin/')) reply.header('cache-control', 'no-store');
@@ -107,26 +113,26 @@ export async function registerAdminRoutes(
   app.post('/api/v1/admin/fish', writeLimit, async (request, reply) => {
     const admin = guard(request);
     const input = parseInput(fishCreateSchema, request.body);
+    const created = await admin.createFish(input, actor(request), new Date());
+    notifyMutation('fish.created');
     reply.code(201);
-    return successEnvelope(request.id, await admin.createFish(input, actor(request), new Date()));
+    return successEnvelope(request.id, created);
   });
 
   app.post('/api/v1/admin/fish/batch', writeLimit, async (request) => {
     const admin = guard(request);
     const input = parseInput(fishBatchSchema, request.body);
-    return successEnvelope(
-      request.id,
-      await admin.batchUpdateFish(input, actor(request), new Date()),
-    );
+    const updated = await admin.batchUpdateFish(input, actor(request), new Date());
+    notifyMutation(`fish.batch.${input.action}`);
+    return successEnvelope(request.id, updated);
   });
 
   app.patch('/api/v1/admin/fish/:id', writeLimit, async (request) => {
     const admin = guard(request);
     const input = parseInput(fishUpdateSchema, request.body);
-    return successEnvelope(
-      request.id,
-      await admin.updateFish(id(request), input, actor(request), new Date()),
-    );
+    const updated = await admin.updateFish(id(request), input, actor(request), new Date());
+    notifyMutation('fish.updated');
+    return successEnvelope(request.id, updated);
   });
 
   app.get('/api/v1/admin/fish/:id/history', hidden, async (request) => {
@@ -378,19 +384,17 @@ export async function registerAdminRoutes(
   app.patch('/api/v1/admin/donors/:id', writeLimit, async (request) => {
     const admin = guard(request);
     const input = parseInput(donorUpdateSchema, request.body);
-    return successEnvelope(
-      request.id,
-      await admin.updateDonor(id(request), input, actor(request), new Date()),
-    );
+    const updated = await admin.updateDonor(id(request), input, actor(request), new Date());
+    notifyMutation('donor.updated');
+    return successEnvelope(request.id, updated);
   });
 
   app.patch('/api/v1/admin/donors/:id/inventory', writeLimit, async (request) => {
     const admin = guard(request);
     const input = parseInput(inventoryUpdateSchema, request.body);
-    return successEnvelope(
-      request.id,
-      await admin.updateInventory(id(request), input, actor(request), new Date()),
-    );
+    const updated = await admin.updateInventory(id(request), input, actor(request), new Date());
+    notifyMutation('inventory.updated');
+    return successEnvelope(request.id, updated);
   });
 
   app.post('/api/v1/admin/donors/sync-nik', writeLimit, async (request) => {
@@ -406,6 +410,7 @@ export async function registerAdminRoutes(
       { totalDonation: synced.totalDonation, tierCode: synced.tierCode },
       reason,
     );
+    notifyMutation('donor.synced');
     return successEnvelope(request.id, await admin.getDonor(synced.donorId, new Date()));
   });
 
@@ -424,6 +429,7 @@ export async function registerAdminRoutes(
       { totalDonation: synced.totalDonation, tierCode: synced.tierCode },
       reason,
     );
+    notifyMutation('donor.resynced');
     return successEnvelope(request.id, await admin.getDonor(donorId, new Date()));
   });
 

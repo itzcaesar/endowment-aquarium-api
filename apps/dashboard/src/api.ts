@@ -1,3 +1,5 @@
+import type { StreamStatus } from './types';
+
 export class ApiError extends Error {
   public constructor(
     message: string,
@@ -25,6 +27,10 @@ export type CsvExportKind =
 export interface AdminClient {
   request: <T>(method: string, path: string, body?: unknown) => Promise<T>;
   downloadCsv: (kind: CsvExportKind) => Promise<void>;
+  subscribeStream: (
+    onEvent: (eventName: string, payload: unknown) => void,
+    onStatus?: (status: StreamStatus) => void,
+  ) => () => void;
 }
 
 export function createAdminClient(
@@ -100,5 +106,98 @@ export function createAdminClient(
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  return { request, downloadCsv };
+  function subscribeStream(
+    onEvent: (eventName: string, payload: unknown) => void,
+    onStatus?: (status: StreamStatus) => void,
+  ): () => void {
+    let closed = false;
+    let activeAbort: AbortController | null = null;
+    let retryTimer: number | null = null;
+    let backoffMs = 2000;
+
+    async function connect() {
+      if (closed) return;
+      const token = getToken();
+      if (!token) {
+        onStatus?.('off');
+        return;
+      }
+      onStatus?.('connecting');
+      const controller = new AbortController();
+      activeAbort = controller;
+
+      try {
+        const response = await fetch('/api/v1/admin/stream', {
+          headers: headers({ accept: 'text/event-stream' }),
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (response.status === 401) {
+          onStatus?.('off');
+          onUnauthorized('That admin token was rejected.');
+          return;
+        }
+        if (!response.ok || !response.body) {
+          throw new Error(`Stream unavailable (${response.status})`);
+        }
+
+        backoffMs = 2000;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!closed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            if (!frame.trim() || frame.startsWith(':')) continue;
+            let eventName = 'message';
+            const dataLines: string[] = [];
+            for (const line of frame.split(/\r?\n/)) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+            }
+            const rawData = dataLines.join('\n');
+            let parsed: unknown = rawData;
+            if (rawData) {
+              try {
+                parsed = JSON.parse(rawData) as unknown;
+              } catch {
+                parsed = rawData;
+              }
+            }
+            if (eventName === 'connected') onStatus?.('live');
+            else onEvent(eventName, parsed);
+          }
+        }
+      } catch (err) {
+        if (closed || (err instanceof DOMException && err.name === 'AbortError')) return;
+      } finally {
+        if (activeAbort === controller) activeAbort = null;
+      }
+
+      if (!closed) {
+        onStatus?.('connecting');
+        const delay = backoffMs;
+        backoffMs = Math.min(backoffMs * 2, 15_000);
+        retryTimer = window.setTimeout(() => {
+          void connect();
+        }, delay);
+      }
+    }
+
+    void connect();
+
+    return () => {
+      closed = true;
+      onStatus?.('off');
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      activeAbort?.abort();
+    };
+  }
+
+  return { request, downloadCsv, subscribeStream };
 }

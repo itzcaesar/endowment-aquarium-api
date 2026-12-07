@@ -32,11 +32,12 @@ import type {
   DonorSyncInput,
   FeedFishResult,
   IssuedAccessToken,
+  StatsWindow,
   StoreStats,
   SyncedDonor,
   WebhookProcessingResult,
 } from './types.js';
-import { hourlyBuckets } from '../modules/dashboard/hourly-buckets.js';
+import { eventBuckets } from '../modules/dashboard/hourly-buckets.js';
 
 const MAX_POINTS = 2_147_483_647;
 
@@ -505,7 +506,7 @@ export class MemoryStore implements AppStore {
     };
   }
 
-  public async getStats(now: Date): Promise<StoreStats> {
+  public async getStats(now: Date, window: StatsWindow = '24h'): Promise<StoreStats> {
     const dayAgo = now.getTime() - 24 * 60 * 60 * 1000;
     const donors = [...this.donors.values()];
     const activeFish = [...this.fish.values()].filter((item) => item.isActive);
@@ -540,8 +541,10 @@ export class MemoryStore implements AppStore {
       },
       inventoryPoints: [...this.inventories.values()].reduce((sum, item) => sum + item.points, 0),
       totalDonationIdr: donors.reduce((sum, item) => sum + safeInt(item.totalDonation), 0),
-      hourlyEvents: hourlyBuckets(
+      activityWindow: window,
+      hourlyEvents: eventBuckets(
         now,
+        window,
         this.events.map((event) => event.createdAt),
       ),
       recentEvents: this.events
