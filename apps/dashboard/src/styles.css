@@ -1054,42 +1054,15 @@ input[type='range'] {
 
 .brand-island {
   gap: 9px;
-  padding: 5px 12px 5px 9px;
+  padding: 5px 12px 5px 8px;
   flex: none;
-}
-
-.mac-lights {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 5px 0 3px;
-  margin-right: 1px;
-}
-
-.mac-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.16);
-}
-
-.mac-dot.is-close {
-  background: #ff5f57;
-}
-
-.mac-dot.is-min {
-  background: #febc2e;
-}
-
-.mac-dot.is-max {
-  background: #28c840;
 }
 
 .brand-mark {
   display: block;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: 11px;
   box-shadow:
     0 2px 8px rgba(0, 0, 0, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.4);
@@ -1167,6 +1140,8 @@ input[type='range'] {
 }
 
 .nav-island {
+  position: relative;
+  z-index: 10;
   gap: 3px;
   padding: 5px;
   min-width: 0;
@@ -1242,6 +1217,7 @@ input[type='range'] {
 
 .controls-island {
   position: relative;
+  z-index: 30;
   gap: 6px;
   padding: 5px;
   flex: none;
@@ -1297,21 +1273,29 @@ input[type='range'] {
   width: 26px;
   height: 26px;
   border-radius: 50%;
+  overflow: hidden;
+  padding: 3px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #fff;
-  background: linear-gradient(145deg, var(--accent) 0%, var(--indigo) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.16),
+    inset 0 0 0 1px rgba(15, 23, 42, 0.08);
 }
 
 .operator-avatar.is-lg {
   width: 34px;
   height: 34px;
-  font-size: 13.5px;
+  padding: 4px;
+}
+
+.operator-avatar-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .operator-trigger-name {
@@ -1621,22 +1605,21 @@ input[type='range'] {
   }
 }
 
-@media (max-width: 1280px) {
+@media (max-width: 1240px) {
   .topbar-inner {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    row-gap: 10px;
   }
 
   .nav-island {
     order: 3;
-    flex: 0 1 auto;
-    margin: 0 auto;
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: fit-content;
+    max-width: 100%;
     justify-content: center;
-  }
-}
-
-@media (max-width: 960px) {
-  .mac-lights {
-    display: none;
   }
 }
 
@@ -3402,6 +3385,7 @@ td.wrap {
   }
 
   .topbar-inner {
+    display: flex;
     flex-wrap: nowrap;
     gap: 8px;
   }

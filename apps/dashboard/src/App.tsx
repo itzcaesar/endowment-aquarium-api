@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import { createAdminClient } from './api';
+import teluAvatarUrl from './assets/telu-avatar.png';
 import { LiquidGlassSurface, OceanBackdrop } from './components/LiquidGlass';
 import { OverviewTab } from './components/OverviewTab';
 import {
@@ -692,7 +693,6 @@ export function App() {
   }
 
   const operatorLabel = actor || t('adminSession');
-  const operatorInitial = operatorLabel.trim().charAt(0).toUpperCase() || 'A';
 
   return (
     <div className="shell">
@@ -704,11 +704,6 @@ export function App() {
       <header className="topbar-dock">
         <div className="topbar-inner">
           <LiquidGlassSurface className="glass-capsule brand-island">
-            <div className="mac-lights" aria-hidden="true">
-              <span className="mac-dot is-close" />
-              <span className="mac-dot is-min" />
-              <span className="mac-dot is-max" />
-            </div>
             <img src="/dashboard/icon.svg" alt="" className="brand-mark" width={28} height={28} />
             <div className="brand-meta">
               <div className="brand-title">{t('brandTitle')}</div>
@@ -796,7 +791,13 @@ export function App() {
                 onClick={() => setAccountMenuOpen((open) => !open)}
               >
                 <span className="operator-avatar" aria-hidden="true">
-                  {operatorInitial}
+                  <img
+                    src={teluAvatarUrl}
+                    alt=""
+                    className="operator-avatar-img"
+                    width={20}
+                    height={20}
+                  />
                 </span>
                 <span className="operator-trigger-name">{operatorLabel}</span>
                 <ChevronDownIcon
@@ -808,7 +809,13 @@ export function App() {
                 <div className="glass-popover" role="menu" aria-label="Account menu">
                   <div className="popover-header">
                     <span className="operator-avatar is-lg" aria-hidden="true">
-                      {operatorInitial}
+                      <img
+                        src={teluAvatarUrl}
+                        alt=""
+                        className="operator-avatar-img"
+                        width={26}
+                        height={26}
+                      />
                     </span>
                     <div className="popover-identity">
                       <div className="popover-name">{operatorLabel}</div>
