@@ -2320,6 +2320,30 @@ td.wrap {
   align-items: center;
 }
 
+.appearance-stack {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.email-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.email-cell .email-text {
+  max-width: 225px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.email-cell .copy-btn {
+  margin-left: 0;
+}
+
 .dot {
   width: 7px;
   height: 7px;
@@ -3504,6 +3528,10 @@ td.wrap {
   .data-table tbody td.check-col::before {
     position: static;
     width: auto;
+  }
+
+  .appearance-stack {
+    justify-items: end;
   }
 }
 

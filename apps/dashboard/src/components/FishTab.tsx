@@ -464,17 +464,19 @@ export function FishTab({
                           </div>
                         </td>
                         <td data-label={t('colAppearance')}>
-                          <ColorSwatch code={fish.colorCode} />
-                          <div className="muted mono pill">
-                            {accessoryEmojiCode(fish.accessoryCode) && (
-                              <AppleEmoji
-                                code={accessoryEmojiCode(fish.accessoryCode)!}
-                                size={14}
-                              />
-                            )}
-                            <span>
-                              {ACCESSORY_LABELS[fish.accessoryCode] ?? fish.accessoryCode}
-                            </span>
+                          <div className="appearance-stack">
+                            <ColorSwatch code={fish.colorCode} />
+                            <div className="muted mono pill">
+                              {accessoryEmojiCode(fish.accessoryCode) && (
+                                <AppleEmoji
+                                  code={accessoryEmojiCode(fish.accessoryCode)!}
+                                  size={14}
+                                />
+                              )}
+                              <span>
+                                {ACCESSORY_LABELS[fish.accessoryCode] ?? fish.accessoryCode}
+                              </span>
+                            </div>
                           </div>
                         </td>
                         <td data-label={t('colHunger')}>

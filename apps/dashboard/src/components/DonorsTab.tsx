@@ -298,7 +298,20 @@ export function DonorsTab({
                           )}
                         </td>
                         <td data-label="Email" className="mono">
-                          {donor.email ?? '—'}
+                          {donor.email ? (
+                            <span className="email-cell">
+                              <span className="email-text" title={donor.email}>
+                                {donor.email}
+                              </span>
+                              <CopyButton
+                                value={donor.email}
+                                t={t}
+                                onCopied={(msg) => onToast(msg)}
+                              />
+                            </span>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td data-label={t('colSource')}>
                           {donor.source === 'nik' ? 'NIK' : 'Webhook'}

@@ -160,8 +160,8 @@ export function FishEditorDrawer({
     <div>
       <form className="form" onSubmit={(e) => void handleSave(e)}>
         <div className="summary">
-          <ActivePill active={fish.isActive} />
-          <TierTag code={fish.tierCode} />
+          <ActivePill active={fish.isActive} t={t} />
+          <TierTag code={fish.tierCode} t={t} />
           <span className="muted mono">{fish.assetCode}</span>
         </div>
 
@@ -177,7 +177,16 @@ export function FishEditorDrawer({
           ) : (
             ''
           )}
-          {fish.donor.email ? ` · ${fish.donor.email}` : ''} ·{' '}
+          {fish.donor.email ? (
+            <>
+              {' · '}
+              <span className="mono">{fish.donor.email}</span>
+              <CopyButton value={fish.donor.email} t={t} onCopied={(m) => onToast(m)} />
+            </>
+          ) : (
+            ''
+          )}{' '}
+          ·{' '}
           <button type="button" className="link" onClick={() => onOpenDonor(fish.donor.id)}>
             {t?.('drawerOpenDonor') ?? 'Open donor'}
           </button>{' '}
