@@ -103,7 +103,8 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     refresh: 'Refresh',
     signOut: 'Sign out',
     gateTitle: 'Operations Console',
-    gateDesc: 'Enter the admin dashboard token. Session is kept only for this browser tab.',
+    gateDesc:
+      'Enter the admin dashboard token. Session is saved in this browser for up to 24 hours.',
     adminTokenLabel: 'Admin token',
     operatorNameLabel: 'Operator name (optional)',
     operatorNameHint: 'Recorded beside your IP in the audit log.',
@@ -405,7 +406,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     refresh: 'Refresh',
     signOut: 'Keluar',
     gateTitle: 'Console Operasional',
-    gateDesc: 'Masukkan admin token untuk lanjut. Sesi ini hanya aktif di tab browser ini.',
+    gateDesc: 'Masukkan admin token untuk lanjut. Sesi tersimpan di browser ini hingga 24 jam.',
     adminTokenLabel: 'Admin token',
     operatorNameLabel: 'Nama operator (opsional)',
     operatorNameHint: 'Ikut tercatat bareng IP kamu di Audit Log.',

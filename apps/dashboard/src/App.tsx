@@ -39,7 +39,6 @@ import {
 import { STRINGS, timeFormat } from './i18n';
 import type {
   AdminCatalog,
-  AdminFish,
   AdminWebhook,
   AuditEntry,
   BigAquariumResponse,
@@ -49,7 +48,6 @@ import type {
   FishFilters,
   Lang,
   LiveEventEntry,
-  Paginated,
   StatsWindow,
   StreamStatus,
   TabId,
@@ -99,12 +97,20 @@ const MockSimulatorDrawer = lazy(() =>
   import('./components/OpsDrawers').then((m) => ({ default: m.MockSimulatorDrawer })),
 );
 
-const TOKEN_KEY = 'aquarium-admin-token';
+const SESSION_KEY = 'aquarium-admin-session';
+const LEGACY_TOKEN_KEY = 'aquarium-admin-token';
 const ACTOR_KEY = 'aquarium-admin-actor';
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const THEME_KEY = 'aquarium-theme';
 const LANG_KEY = 'aquarium-lang';
 const REFRESH_MS = 30_000;
 const TOAST_MS = 4_000;
+
+interface StoredSession {
+  token: string;
+  actor: string;
+  expiresAt: number;
+}
 
 type DrawerState =
   | { kind: 'none' }
@@ -126,18 +132,45 @@ type DrawerState =
   | { kind: 'live-feed' }
   | { kind: 'mock-simulator' };
 
-function readSession(key: string): string | null {
+function readStoredSession(): StoredSession | null {
   try {
-    return sessionStorage.getItem(key);
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoredSession> | null;
+      if (
+        parsed &&
+        typeof parsed.token === 'string' &&
+        parsed.token.length > 0 &&
+        typeof parsed.expiresAt === 'number' &&
+        Date.now() < parsed.expiresAt
+      ) {
+        return {
+          token: parsed.token,
+          actor: typeof parsed.actor === 'string' ? parsed.actor : '',
+          expiresAt: parsed.expiresAt,
+        };
+      }
+      localStorage.removeItem(SESSION_KEY);
+    }
   } catch {
-    return null;
+    try {
+      localStorage.removeItem(SESSION_KEY);
+    } catch {
+      /* ignore */
+    }
   }
+  return null;
 }
 
-function writeSession(key: string, value: string | null): void {
+function writeStoredSession(session: StoredSession | null): void {
   try {
-    if (value) sessionStorage.setItem(key, value);
-    else sessionStorage.removeItem(key);
+    sessionStorage.removeItem(LEGACY_TOKEN_KEY);
+    if (session) {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      localStorage.setItem(ACTOR_KEY, session.actor);
+    } else {
+      localStorage.removeItem(SESSION_KEY);
+    }
   } catch {
     /* ignore */
   }
@@ -258,10 +291,18 @@ function readUrlFilters() {
 }
 
 export function App() {
-  const [token, setToken] = useState<string | null>(() => readSession(TOKEN_KEY));
-  const [actor, setActor] = useState<string>(() => readSession(ACTOR_KEY) ?? '');
+  const initialSession = useMemo(() => readStoredSession(), []);
+  const [token, setToken] = useState<string | null>(initialSession?.token ?? null);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(
+    initialSession?.expiresAt ?? null,
+  );
+  const [actor, setActor] = useState<string>(
+    () => initialSession?.actor ?? readPref(ACTOR_KEY) ?? '',
+  );
   const [gateTokenInput, setGateTokenInput] = useState('');
-  const [gateActorInput, setGateActorInput] = useState(() => readSession(ACTOR_KEY) ?? '');
+  const [gateActorInput, setGateActorInput] = useState(
+    () => initialSession?.actor ?? readPref(ACTOR_KEY) ?? '',
+  );
   const [gateError, setGateError] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
@@ -296,7 +337,6 @@ export function App() {
   const [webhookFilters, setWebhookFilters] = useState<WebhookFilters>(initialUrlFilters.webhooks);
   const [liveEvents, setLiveEvents] = useState<LiveEventEntry[]>([]);
   const [hasUnseenAlert, setHasUnseenAlert] = useState(false);
-  const [feedingHungry, setFeedingHungry] = useState(false);
 
   const [drawer, setDrawer] = useState<DrawerState>({ kind: 'none' });
   const [toastState, setToastState] = useState<{
@@ -351,11 +391,25 @@ export function App() {
 
   const handleUnauthorized = useCallback((message?: string) => {
     setToken(null);
-    writeSession(TOKEN_KEY, null);
+    setSessionExpiresAt(null);
+    writeStoredSession(null);
     setDrawer({ kind: 'none' });
     setAccountMenuOpen(false);
     setGateError(message ?? 'Your admin session expired. Enter the token again.');
   }, []);
+
+  useEffect(() => {
+    if (!token || sessionExpiresAt === null) return;
+    const remainingMs = sessionExpiresAt - Date.now();
+    if (remainingMs <= 0) {
+      handleUnauthorized('Your 24-hour admin session expired. Sign in again.');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleUnauthorized('Your 24-hour admin session expired. Sign in again.');
+    }, remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [token, sessionExpiresAt, handleUnauthorized]);
 
   const client = useMemo(
     () =>
@@ -645,35 +699,6 @@ export function App() {
     if (cat) setDrawer({ kind: 'catalog' });
   }, [ensureCatalog]);
 
-  const feedAllHungry = useCallback(async () => {
-    setFeedingHungry(true);
-    try {
-      const hungry = await client.request<Paginated<AdminFish>>(
-        'GET',
-        '/fish?status=active&mood=hungry&pageSize=100',
-      );
-      if (hungry.items.length === 0) {
-        showToast('All active fish are already fed');
-        await loadStats();
-        return;
-      }
-      const res = await client.request<{ updatedCount: number }>('POST', '/fish/batch', {
-        action: 'feed',
-        fishIds: hungry.items.map((f) => f.id),
-        reason: 'Feed all hungry fish from Overview alert',
-      });
-      showToast(`Fed ${res.updatedCount} hungry fish`);
-      setRefreshSignal((s) => s + 1);
-      await loadStats();
-    } catch (err) {
-      if ((err as { code?: string }).code !== 'UNAUTHORIZED') {
-        showToast(err instanceof Error ? err.message : 'Feed failed', 'critical');
-      }
-    } finally {
-      setFeedingHungry(false);
-    }
-  }, [client, loadStats, showToast]);
-
   async function handleSignIn(e: FormEvent) {
     e.preventDefault();
     const nextToken = gateTokenInput.trim();
@@ -705,9 +730,10 @@ export function App() {
       setShowToken(false);
       skipInitialStatsRef.current = true;
       setOverviewData(body.data);
-      writeSession(TOKEN_KEY, nextToken);
-      writeSession(ACTOR_KEY, nextActor);
+      const expiresAt = Date.now() + SESSION_TTL_MS;
+      writeStoredSession({ token: nextToken, actor: nextActor, expiresAt });
       setActor(nextActor);
+      setSessionExpiresAt(expiresAt);
       setToken(nextToken);
     } catch {
       setGateError('Cannot reach the Game API. Check that the server is running.');
@@ -718,10 +744,11 @@ export function App() {
 
   function handleSignOut() {
     setToken(null);
+    setSessionExpiresAt(null);
     setOverviewData(null);
     setDrawer({ kind: 'none' });
     setAccountMenuOpen(false);
-    writeSession(TOKEN_KEY, null);
+    writeStoredSession(null);
   }
 
   const isMock = Boolean(overviewData?.environment?.isMockEndowment);
@@ -944,47 +971,6 @@ export function App() {
             <button
               type="button"
               className="glass-icon-btn"
-              aria-label={t('drawerLiveFeed')}
-              title={t('drawerLiveFeed')}
-              onClick={() => {
-                setHasUnseenAlert(false);
-                setDrawer({ kind: 'live-feed' });
-              }}
-            >
-              <ActivityIcon />
-              {(hasUnseenAlert || streamStatus === 'live') && (
-                <span
-                  className={`live-dot-badge ${hasUnseenAlert ? 'is-alert' : ''}`}
-                  aria-hidden="true"
-                />
-              )}
-            </button>
-
-            <button
-              type="button"
-              className="glass-icon-btn"
-              aria-label={t('drawerCatalog')}
-              title={t('drawerCatalog')}
-              onClick={() => void openCatalog()}
-            >
-              <LayersIcon />
-            </button>
-
-            {isMock && (
-              <button
-                type="button"
-                className="glass-icon-btn"
-                aria-label={t('drawerSimulator')}
-                title={t('drawerSimulator')}
-                onClick={() => setDrawer({ kind: 'mock-simulator' })}
-              >
-                <BoltIcon />
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="glass-icon-btn"
               aria-label={`${t('quickOpenTitle')} (⌘K / Ctrl+K)`}
               title={`${t('quickOpenTitle')} (⌘K / Ctrl+K)`}
               onClick={() => setPaletteOpen(true)}
@@ -1020,6 +1006,7 @@ export function App() {
                   />
                 </span>
                 <span className="operator-trigger-name">{operatorLabel}</span>
+                {hasUnseenAlert && <span className="live-dot-badge is-alert" aria-hidden="true" />}
                 <ChevronDownIcon
                   className={`operator-chevron ${accountMenuOpen ? 'is-open' : ''}`}
                 />
@@ -1088,6 +1075,23 @@ export function App() {
                     className="popover-item"
                     onClick={() => {
                       setAccountMenuOpen(false);
+                      setHasUnseenAlert(false);
+                      setDrawer({ kind: 'live-feed' });
+                    }}
+                  >
+                    <span>
+                      {t('liveFeedBtn')}
+                      {hasUnseenAlert ? ' (!)' : ''}
+                    </span>
+                    <ActivityIcon />
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="popover-item"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
                       void openCatalog();
                     }}
                   >
@@ -1109,6 +1113,21 @@ export function App() {
                       <BoltIcon />
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="popover-item"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      void navigator.clipboard
+                        ?.writeText(window.location.href)
+                        .then(() => showToast(t('copied')));
+                    }}
+                  >
+                    <span>{t('copyViewUrl')}</span>
+                    <CopyIcon />
+                  </button>
 
                   <a
                     href="/docs/"
@@ -1170,19 +1189,6 @@ export function App() {
             )}
             <button
               type="button"
-              className="secondary small"
-              title={t('copyViewUrl')}
-              aria-label={t('copyViewUrl')}
-              onClick={() => {
-                void navigator.clipboard
-                  ?.writeText(window.location.href)
-                  .then(() => showToast(t('copied')));
-              }}
-            >
-              <CopyIcon />
-            </button>
-            <button
-              type="button"
               className="secondary small refresh-pill"
               aria-busy={refreshing}
               onClick={() => {
@@ -1226,8 +1232,6 @@ export function App() {
             onNavigate={handleNavigate}
             onOpenFish={(fishId) => void openFishEditor(fishId)}
             onOpenDonor={(donorId) => void openDonorDetail(donorId)}
-            onFeedAllHungry={feedAllHungry}
-            feedingHungry={feedingHungry}
           />
         )}
 

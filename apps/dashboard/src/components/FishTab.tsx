@@ -6,7 +6,6 @@ import type { AdminCatalog, AdminFish, FishFilters, Lang, Paginated } from '../t
 import {
   ActivePill,
   AppleEmoji,
-  BoltIcon,
   CheckIcon,
   ColorSwatch,
   ConfirmButton,
@@ -187,37 +186,6 @@ export function FishTab({
           <p className="muted">{t('fishSub')}</p>
         </div>
         <div className="actions">
-          {filters.mood === 'hungry' && data && data.items.length > 0 && (
-            <button
-              type="button"
-              className="secondary small"
-              disabled={batchBusy}
-              onClick={async () => {
-                setBatchBusy(true);
-                try {
-                  const res = await client.request<{ updatedCount: number }>(
-                    'POST',
-                    '/fish/batch',
-                    {
-                      action: 'feed',
-                      fishIds: data.items.map((f) => f.id),
-                      reason: 'Feed hungry fish from filtered view',
-                    },
-                  );
-                  onToast(`Fed ${res.updatedCount} hungry fish`);
-                  await fetchFish();
-                } catch (err) {
-                  if ((err as { code?: string }).code !== 'UNAUTHORIZED') {
-                    onToast(err instanceof Error ? err.message : 'Feed failed', 'critical');
-                  }
-                } finally {
-                  setBatchBusy(false);
-                }
-              }}
-            >
-              {t('hungryFeedAll')} ({data.items.length})
-            </button>
-          )}
           <button
             type="button"
             className="ghost small"
@@ -368,15 +336,6 @@ export function FishTab({
               disabled={batchBusy}
               onChange={(e) => setBatchReason(e.target.value)}
             />
-            <button
-              type="button"
-              className="small"
-              disabled={batchBusy}
-              onClick={() => void runBatch('feed')}
-            >
-              <BoltIcon />
-              <span>{t('feedTo100')}</span>
-            </button>
             <button
               type="button"
               className="secondary small"

@@ -344,8 +344,6 @@ export function OverviewTab({
   onNavigate,
   onOpenFish,
   onOpenDonor,
-  onFeedAllHungry,
-  feedingHungry,
 }: {
   data: DashboardStatsResponse | null;
   exhibition: BigAquariumResponse | null;
@@ -365,8 +363,6 @@ export function OverviewTab({
   ) => void;
   onOpenFish: (fishId: string) => void;
   onOpenDonor?: (donorId: string) => void;
-  onFeedAllHungry?: () => Promise<void>;
-  feedingHungry?: boolean;
 }) {
   const [showActivityTable, setShowActivityTable] = useState(false);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
@@ -432,14 +428,6 @@ export function OverviewTab({
         >
           <span>{t('quickFailedWebhooks')}</span>
           {stats && <strong>({stats.webhooks.failed})</strong>}
-        </button>
-        <button
-          type="button"
-          className={`quick-chip ${stats?.hungryFishCount ? 'is-warning' : ''}`}
-          onClick={() => onNavigate('fish', { fish: { mood: 'hungry', status: 'active' } })}
-        >
-          <span>{t('quickHungryFish')}</span>
-          {stats?.hungryFishCount !== undefined && <strong>({stats.hungryFishCount})</strong>}
         </button>
         <button
           type="button"
@@ -617,37 +605,6 @@ export function OverviewTab({
               ))}
             </div>
           </section>
-
-          {(stats.hungryFishCount ?? 0) > 0 && (
-            <div className="hungry-alert" role="status">
-              <div className="hungry-alert-copy">
-                <AppleEmoji code={'\u{1F41F}'} size={18} />
-                <span>
-                  <strong>{numberFormat.format(stats.hungryFishCount ?? 0)}</strong>{' '}
-                  {t('hungryAlertTitle')}
-                </span>
-              </div>
-              <div className="actions">
-                <button
-                  type="button"
-                  className="secondary small"
-                  onClick={() => onNavigate('fish', { fish: { mood: 'hungry', status: 'active' } })}
-                >
-                  {t('hungryAlertAction')}
-                </button>
-                {onFeedAllHungry && (
-                  <button
-                    type="button"
-                    className="small"
-                    disabled={feedingHungry}
-                    onClick={() => void onFeedAllHungry()}
-                  >
-                    {feedingHungry ? t('drawerSaving') : t('hungryFeedAll')}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
 
           <section className="grid two">
             <article className="card">
