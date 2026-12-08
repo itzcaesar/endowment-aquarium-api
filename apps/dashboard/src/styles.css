@@ -159,6 +159,7 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--label);
   font-size: 14px;
@@ -568,6 +569,7 @@ input[type='range'] {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
 }
 
 /* ---------------------------------------------------------------- Animated Under-the-Sea Backdrop & Liquid Glass Shader */
@@ -1494,6 +1496,7 @@ input[type='range'] {
 }
 
 /* Mobile Floating iOS Liquid Glass Bottom Tab Dock */
+.mobile-bottom-dock-wrap,
 .mobile-bottom-dock {
   display: none;
 }
@@ -3414,13 +3417,22 @@ td.wrap {
     max-width: calc(100vw - 24px);
   }
 
-  .mobile-bottom-dock {
+  .mobile-bottom-dock-wrap {
     position: fixed;
-    left: 50%;
-    bottom: max(10px, env(safe-area-inset-bottom, 10px));
-    transform: translateX(-50%);
+    left: 0;
+    right: 0;
+    bottom: 0;
     z-index: 28;
-    width: calc(100% - 20px);
+    display: flex;
+    justify-content: center;
+    padding: 0 10px max(10px, env(safe-area-inset-bottom, 10px));
+    pointer-events: none;
+  }
+
+  .mobile-bottom-dock {
+    pointer-events: auto;
+    position: relative;
+    width: 100%;
     max-width: 440px;
     padding: 5px;
     border-radius: 26px;
@@ -3515,7 +3527,7 @@ td.wrap {
     width: 145px;
   }
 
-  .mobile-bottom-dock .glass-capsule::before,
+  .mobile-bottom-dock.glass-capsule::before,
   .liquid-glass-surface::before {
     opacity: 0.45;
   }
