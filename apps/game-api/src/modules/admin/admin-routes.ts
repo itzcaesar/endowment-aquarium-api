@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -5,6 +6,7 @@ import type { Sql } from 'postgres';
 import { z } from 'zod';
 
 import type { DonorDirectory } from '../endowment/donor-directory.js';
+import { createWebhookSignature } from '../webhooks/signature-service.js';
 import { AppError } from '../../shared/errors.js';
 import { successEnvelope } from '../../shared/envelope.js';
 import { parseInput } from '../../shared/validation.js';
@@ -20,9 +22,11 @@ import {
   fishListQuerySchema,
   fishUpdateSchema,
   inventoryUpdateSchema,
+  mockSimulateSchema,
   resyncSchema,
   syncNikSchema,
   webhookListQuerySchema,
+  webhookReplaySchema,
 } from './admin-schemas.js';
 import { AdminService } from './admin-service.js';
 import { CSV_BOM, csvLine } from './csv.js';
@@ -33,6 +37,9 @@ interface AdminRouteOptions {
   store: AppStore;
   donorDirectory: DonorDirectory;
   adminToken: string | undefined;
+  endowmentApiBaseUrl: string;
+  endowmentApiTicket: string;
+  webhookSecret: string;
   eventBus?: AdminEventBus;
 }
 
@@ -447,6 +454,193 @@ export async function registerAdminRoutes(
       request.id,
       await admin.listWebhooks(parseInput(webhookListQuerySchema, request.query)),
     );
+  });
+
+  app.post('/api/v1/admin/webhooks/:id/replay', writeLimit, async (request) => {
+    const admin = guard(request);
+    const input = parseInput(webhookReplaySchema, request.body ?? {});
+    const replayed = await admin.replayWebhook(
+      id(request),
+      input,
+      options.store,
+      actor(request),
+      new Date(),
+    );
+    notifyMutation('webhook.replayed', replayed.webhook?.eventType ?? 'replay');
+    return successEnvelope(request.id, replayed);
+  });
+
+  app.post('/api/v1/admin/mock/simulate', writeLimit, async (request) => {
+    const admin = guard(request);
+    const host = new URL(options.endowmentApiBaseUrl).host;
+    if (!/(?:^|\.)mock|localhost|127\.0\.0\.1/i.test(host)) {
+      throw new AppError(
+        403,
+        'MOCK_MODE_REQUIRED',
+        'Simulator hanya tersedia di mode Mock Endowment',
+      );
+    }
+    const input = parseInput(mockSimulateSchema, request.body);
+    const base = options.endowmentApiBaseUrl.replace(/\/$/, '');
+    const ticketHeaders = {
+      'content-type': 'application/json',
+      authorization: `Bearer ${options.endowmentApiTicket}`,
+    };
+
+    const callMock = async (path: string, body?: unknown) => {
+      const response = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: ticketHeaders,
+        body: body !== undefined ? JSON.stringify(body) : JSON.stringify({}),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const json = (await response.json().catch(() => null)) as {
+        data?: {
+          donationId?: string;
+          eventId?: string;
+          delivery?: { statusCode?: number; responseBody?: unknown };
+        };
+        error?: { code?: string; message?: string };
+      } | null;
+      if (!response.ok) {
+        throw new AppError(
+          response.status >= 400 && response.status < 500 ? response.status : 502,
+          json?.error?.code ?? 'MOCK_SIMULATION_FAILED',
+          json?.error?.message ?? 'Simulator gagal memanggil Mock Endowment API',
+        );
+      }
+      return json?.data ?? null;
+    };
+
+    const suffix = randomUUID().slice(0, 8);
+    const extId = input.donorExternalId ?? `sim-donor-${suffix}`;
+    const donorName = input.donorName ?? 'Simulasi Donatur Tel-U';
+    const donorEmail = input.email ?? `sim.${suffix}@telkomuniversity.ac.id`;
+    const showName = input.showName ?? true;
+    const nowIso = new Date().toISOString();
+    const timestamp = String(Math.floor(Date.now() / 1000));
+
+    let resultSummary: Record<string, unknown>;
+    if (input.scenario === 'invalid_signature') {
+      const eventId = `evt-sim-invalid-${suffix}`;
+      const rawBody = JSON.stringify({
+        eventId,
+        eventType: 'donation.confirmed',
+        occurredAt: nowIso,
+        data: {
+          donationId: input.donationId ?? `don-sim-invalid-${suffix}`,
+          donor: { externalId: extId, name: donorName, email: donorEmail, showName },
+          amount: input.amount ?? 1_000_000,
+          currency: 'IDR',
+          status: 'CONFIRMED',
+          donatedAt: nowIso,
+        },
+      });
+      const injected = await app.inject({
+        method: 'POST',
+        url: '/webhooks/v1/endowment',
+        headers: {
+          'content-type': 'application/json',
+          'x-endowment-signature':
+            'deadbeef0000111122223333444455556666777788889999aaaabbbbccccdddd',
+          'x-endowment-event-id': eventId,
+          'x-endowment-timestamp': timestamp,
+        },
+        payload: rawBody,
+      });
+      resultSummary = {
+        scenario: input.scenario,
+        eventId,
+        statusCode: injected.statusCode,
+        delivery: injected.json(),
+      };
+    } else if (input.scenario === 'donation_refunded') {
+      const amount = input.amount ?? 1_000_000;
+      let targetDonationId = input.donationId;
+      let refunded: unknown = null;
+      if (!targetDonationId) {
+        const created = await callMock('/mock/v1/donations', {
+          donorExternalId: extId,
+          donorName,
+          donorEmail,
+          showName,
+          amount,
+          currency: 'IDR',
+        });
+        targetDonationId = created?.donationId;
+      }
+      if (targetDonationId) {
+        try {
+          refunded = await callMock(
+            `/mock/v1/donations/${encodeURIComponent(targetDonationId)}/refund`,
+          );
+        } catch {
+          const eventId = `evt-sim-refund-${suffix}`;
+          const rawBody = JSON.stringify({
+            eventId,
+            eventType: 'donation.refunded',
+            occurredAt: nowIso,
+            data: {
+              donationId: targetDonationId,
+              status: 'REFUNDED',
+            },
+          });
+          const injected = await app.inject({
+            method: 'POST',
+            url: '/webhooks/v1/endowment',
+            headers: {
+              'content-type': 'application/json',
+              'x-endowment-signature': createWebhookSignature(
+                rawBody,
+                timestamp,
+                options.webhookSecret,
+              ),
+              'x-endowment-event-id': eventId,
+              'x-endowment-timestamp': timestamp,
+            },
+            payload: rawBody,
+          });
+          refunded = {
+            eventId,
+            delivery: { statusCode: injected.statusCode, responseBody: injected.json() },
+          };
+        }
+      }
+      resultSummary = { scenario: input.scenario, donationId: targetDonationId, result: refunded };
+    } else {
+      const amount =
+        input.amount ??
+        (input.scenario === 'below_min_tier'
+          ? 10_000
+          : input.scenario === 'tier_upgrade'
+            ? 6_000_000
+            : 1_000_000);
+      const data = await callMock('/mock/v1/donations', {
+        donorExternalId: extId,
+        donorName,
+        donorEmail,
+        showName,
+        amount,
+        currency: 'IDR',
+      });
+      resultSummary = {
+        scenario: input.scenario,
+        donationId: data?.donationId ?? null,
+        eventId: data?.eventId ?? null,
+        delivery: data?.delivery ?? null,
+      };
+    }
+
+    await admin.recordAudit(
+      actor(request),
+      'mock.simulate',
+      'webhook',
+      String(resultSummary.eventId ?? resultSummary.donationId ?? input.scenario),
+      resultSummary,
+      `Mock simulator: ${input.scenario}`,
+    );
+    notifyMutation('mock.simulated', input.scenario);
+    return successEnvelope(request.id, resultSummary);
   });
 
   app.get('/api/v1/admin/audit', hidden, async (request) => {

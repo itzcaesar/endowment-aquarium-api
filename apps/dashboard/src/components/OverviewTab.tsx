@@ -320,6 +320,19 @@ function ActivityChart({
   );
 }
 
+const GOAL_STORAGE_KEY = 'aquarium-endowment-goal';
+const DEFAULT_GOAL_IDR = 500_000_000;
+
+function readGoal(): number {
+  try {
+    const raw = localStorage.getItem(GOAL_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : DEFAULT_GOAL_IDR;
+    return Number.isFinite(parsed) && parsed >= 1_000_000 ? parsed : DEFAULT_GOAL_IDR;
+  } catch {
+    return DEFAULT_GOAL_IDR;
+  }
+}
+
 export function OverviewTab({
   data,
   exhibition,
@@ -330,6 +343,9 @@ export function OverviewTab({
   onReloadExhibition,
   onNavigate,
   onOpenFish,
+  onOpenDonor,
+  onFeedAllHungry,
+  feedingHungry,
 }: {
   data: DashboardStatsResponse | null;
   exhibition: BigAquariumResponse | null;
@@ -348,9 +364,16 @@ export function OverviewTab({
     },
   ) => void;
   onOpenFish: (fishId: string) => void;
+  onOpenDonor?: (donorId: string) => void;
+  onFeedAllHungry?: () => Promise<void>;
+  feedingHungry?: boolean;
 }) {
   const [showActivityTable, setShowActivityTable] = useState(false);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+  const [goalTarget, setGoalTarget] = useState<number>(() => readGoal());
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [goalInput, setGoalInput] = useState(() => String(readGoal()));
+  const [leaderboardMode, setLeaderboardMode] = useState<'donations' | 'points'>('donations');
 
   if (!data) {
     return <OverviewSkeleton />;
@@ -399,6 +422,47 @@ export function OverviewTab({
           {t('statsUnavailable')}
         </p>
       )}
+
+      <div className="quick-filters" role="region" aria-label={t('quickFiltersLabel')}>
+        <span className="quick-filters-label">{t('quickFiltersLabel')}:</span>
+        <button
+          type="button"
+          className={`quick-chip ${stats?.webhooks.failed ? 'is-critical' : ''}`}
+          onClick={() => onNavigate('webhooks', { webhooks: { status: 'failed' } })}
+        >
+          <span>{t('quickFailedWebhooks')}</span>
+          {stats && <strong>({stats.webhooks.failed})</strong>}
+        </button>
+        <button
+          type="button"
+          className={`quick-chip ${stats?.hungryFishCount ? 'is-warning' : ''}`}
+          onClick={() => onNavigate('fish', { fish: { mood: 'hungry', status: 'active' } })}
+        >
+          <span>{t('quickHungryFish')}</span>
+          {stats?.hungryFishCount !== undefined && <strong>({stats.hungryFishCount})</strong>}
+        </button>
+        <button
+          type="button"
+          className="quick-chip"
+          onClick={() => onNavigate('donors', { donors: { source: 'webhook' } })}
+        >
+          {t('quickUnlinkedNik')}
+        </button>
+        <button
+          type="button"
+          className="quick-chip"
+          onClick={() => onNavigate('fish', { fish: { tier: 'LEGENDARY', status: 'active' } })}
+        >
+          {t('quickLegendary')}
+        </button>
+        <button
+          type="button"
+          className="quick-chip"
+          onClick={() => onNavigate('donations', { donations: { status: 'refunded' } })}
+        >
+          {t('quickRefunded')}
+        </button>
+      </div>
 
       <section aria-labelledby="health-title">
         <h2 id="health-title" className="section-label">
@@ -554,6 +618,37 @@ export function OverviewTab({
             </div>
           </section>
 
+          {(stats.hungryFishCount ?? 0) > 0 && (
+            <div className="hungry-alert" role="status">
+              <div className="hungry-alert-copy">
+                <AppleEmoji code={'\u{1F41F}'} size={18} />
+                <span>
+                  <strong>{numberFormat.format(stats.hungryFishCount ?? 0)}</strong>{' '}
+                  {t('hungryAlertTitle')}
+                </span>
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => onNavigate('fish', { fish: { mood: 'hungry', status: 'active' } })}
+                >
+                  {t('hungryAlertAction')}
+                </button>
+                {onFeedAllHungry && (
+                  <button
+                    type="button"
+                    className="small"
+                    disabled={feedingHungry}
+                    onClick={() => void onFeedAllHungry()}
+                  >
+                    {feedingHungry ? t('drawerSaving') : t('hungryFeedAll')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <section className="grid two">
             <article className="card">
               <header className="card-head">
@@ -677,6 +772,173 @@ export function OverviewTab({
                   );
                 })}
               </div>
+            </article>
+          </section>
+
+          <section className="grid two">
+            <article className="card">
+              <header className="card-head">
+                <div>
+                  <h3 className="card-title-row">
+                    <WalletIcon className="card-title-icon" />
+                    <span>{t('endowmentGoalTitle')}</span>
+                  </h3>
+                  <p className="muted">{t('endowmentGoalSub')}</p>
+                </div>
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => {
+                    setGoalInput(String(goalTarget));
+                    setEditingGoal((v) => !v);
+                  }}
+                >
+                  {t('editGoal')}
+                </button>
+              </header>
+              {(() => {
+                const current = stats.totalDonationIdr || 0;
+                const pct = Math.min(100, Math.round((current / goalTarget) * 1000) / 10);
+                const remaining = Math.max(0, goalTarget - current);
+                return (
+                  <>
+                    <div className="goal-stats-row">
+                      <span className="goal-figure">{rupiahFormat.format(current)}</span>
+                      <span className="goal-target">
+                        / {rupiahFormat.format(goalTarget)} ({pct}%)
+                      </span>
+                    </div>
+                    <div
+                      className="goal-track"
+                      role="progressbar"
+                      aria-valuenow={pct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div className="goal-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="mini-stats">
+                      <div>
+                        <span className="muted">{t('goalRemaining')}</span>
+                        <strong>
+                          {remaining === 0 ? t('goalReached') : compactRupiah(remaining)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="muted">{t('confirmed')}</span>
+                        <strong>{numberFormat.format(stats.donations.confirmed)}</strong>
+                      </div>
+                    </div>
+                    {editingGoal && (
+                      <form
+                        className="goal-edit-row"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const next = Number(goalInput);
+                          if (Number.isFinite(next) && next >= 1_000_000) {
+                            setGoalTarget(next);
+                            try {
+                              localStorage.setItem(GOAL_STORAGE_KEY, String(next));
+                            } catch {
+                              /* ignore */
+                            }
+                            setEditingGoal(false);
+                          }
+                        }}
+                      >
+                        <input
+                          type="number"
+                          min={1000000}
+                          step={1000000}
+                          aria-label={t('endowmentGoalTitle')}
+                          value={goalInput}
+                          onChange={(e) => setGoalInput(e.target.value)}
+                        />
+                        <button type="submit" className="small">
+                          {t('saveGoal')}
+                        </button>
+                      </form>
+                    )}
+                  </>
+                );
+              })()}
+            </article>
+
+            <article className="card">
+              <header className="card-head">
+                <div>
+                  <h3 className="card-title-row">
+                    <SparkleIcon className="card-title-icon" />
+                    <span>{t('leaderboardTitle')}</span>
+                  </h3>
+                  <p className="muted">{t('leaderboardSub')}</p>
+                </div>
+                <div className="segmented" role="group" aria-label={t('leaderboardTitle')}>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    aria-pressed={leaderboardMode === 'donations'}
+                    onClick={() => setLeaderboardMode('donations')}
+                  >
+                    {t('leaderboardByDonation')}
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    aria-pressed={leaderboardMode === 'points'}
+                    onClick={() => setLeaderboardMode('points')}
+                  >
+                    {t('leaderboardByPoints')}
+                  </button>
+                </div>
+              </header>
+              {leaderboardMode === 'donations' ? (
+                <ul className="leaderboard-list">
+                  {(stats.topDonors ?? []).slice(0, 6).map((donor, idx) => (
+                    <li key={donor.id}>
+                      <button
+                        type="button"
+                        className="leaderboard-row"
+                        onClick={() => onOpenDonor?.(donor.id)}
+                      >
+                        <span className="leaderboard-left">
+                          <span className="leaderboard-rank">{idx + 1}</span>
+                          <span className="leaderboard-name">
+                            {donor.name ?? t('anonymousDonor')}
+                          </span>
+                          <TierTag code={donor.tierCode} />
+                        </span>
+                        <span className="leaderboard-right">
+                          <strong>{compactRupiah(donor.totalDonation)}</strong>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <ul className="leaderboard-list">
+                  {(stats.topPointEarners ?? []).slice(0, 6).map((donor, idx) => (
+                    <li key={donor.id}>
+                      <button
+                        type="button"
+                        className="leaderboard-row"
+                        onClick={() => onOpenDonor?.(donor.id)}
+                      >
+                        <span className="leaderboard-left">
+                          <span className="leaderboard-rank">{idx + 1}</span>
+                          <span className="leaderboard-name">
+                            {donor.name ?? t('anonymousDonor')}
+                          </span>
+                          <TierTag code={donor.tierCode} />
+                        </span>
+                        <span className="leaderboard-right">
+                          <strong>{numberFormat.format(donor.points)} pts</strong>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </article>
           </section>
         </>

@@ -4,6 +4,7 @@ import { buildQuery, type AdminClient } from '../api';
 import { dateTimeFormat, relativeTime, rupiahFormat } from '../i18n';
 import type { AdminWebhook, Lang, Paginated, WebhookFilters } from '../types';
 import {
+  ConfirmButton,
   CopyButton,
   DownloadIcon,
   NavIcon,
@@ -20,17 +21,24 @@ const DEFAULT_FILTERS: WebhookFilters = {
 };
 
 export function WebhookDetailDrawer({
+  client,
   webhook,
   t,
   onSearchDonation,
+  onReplayed,
   onToast,
 }: {
+  client?: AdminClient;
   webhook: AdminWebhook;
   t?: (key: string) => string;
   onSearchDonation: (donationRef: string) => void;
+  onReplayed?: (next: AdminWebhook) => void;
   onToast: (message: string, kind?: 'good' | 'critical') => void;
 }) {
+  const [replayReason, setReplayReason] = useState('');
+  const [replayError, setReplayError] = useState('');
   const payloadJson = JSON.stringify(webhook.payload ?? {}, null, 2);
+  const canReplay = client && (webhook.status === 'failed' || webhook.status === 'received');
 
   return (
     <div>
@@ -106,6 +114,55 @@ export function WebhookDetailDrawer({
           </button>
         )}
       </div>
+
+      {canReplay && (
+        <section className="section">
+          <div className="stack">
+            <div className="field">
+              <label htmlFor="webhook-replay-reason">{t?.('drawerReason') ?? 'Reason'}</label>
+              <input
+                id="webhook-replay-reason"
+                type="text"
+                maxLength={500}
+                placeholder={t?.('drawerReasonHint') ?? 'Optional audit reason for replay'}
+                value={replayReason}
+                onChange={(e) => setReplayReason(e.target.value)}
+              />
+            </div>
+            {replayError && (
+              <p className="error" role="alert">
+                {replayError}
+              </p>
+            )}
+            <div className="actions">
+              <ConfirmButton
+                label={t?.('replayWebhook') ?? 'Replay webhook'}
+                confirmLabel={t?.('confirmReplayWebhook') ?? 'Confirm replay'}
+                tone="primary"
+                onConfirm={async () => {
+                  if (!client) return;
+                  setReplayError('');
+                  try {
+                    const res = await client.request<{
+                      replayed: boolean;
+                      duplicate: boolean;
+                      webhook: AdminWebhook | null;
+                    }>('POST', `/webhooks/${webhook.id}/replay`, {
+                      reason: replayReason.trim() || undefined,
+                    });
+                    onToast(res.duplicate ? 'Replayed (duplicate skipped)' : 'Webhook replayed');
+                    if (res.webhook) onReplayed?.(res.webhook);
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'Replay failed';
+                    setReplayError(msg);
+                    onToast(msg, 'critical');
+                  }
+                }}
+              />
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="section">
         <h3>{t?.('drawerRawPayload') ?? 'Raw webhook payload'}</h3>

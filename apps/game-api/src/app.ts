@@ -322,6 +322,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     store,
     donorDirectory,
     adminToken: options.config.adminDashboardToken,
+    endowmentApiBaseUrl: options.config.endowmentApiBaseUrl,
+    endowmentApiTicket: options.config.endowmentApiTicket,
+    webhookSecret: options.config.webhookSecret,
     eventBus: adminEventBus,
   });
 
@@ -792,6 +795,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         })
       ) {
         webhookFailureLimiter.hit(ip);
+        notifyDashboard('webhook.failed', 'Invalid webhook signature');
         throw new AppError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Signature webhook tidak valid');
       }
       webhookFailureLimiter.reset(ip);
@@ -800,13 +804,24 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       try {
         parsedBody = JSON.parse(rawBody) as unknown;
       } catch {
+        notifyDashboard('webhook.failed', 'Malformed webhook JSON payload');
         throw new AppError(400, 'INVALID_WEBHOOK_BODY', 'Payload webhook bukan JSON valid');
       }
       const event = parseInput(endowmentWebhookSchema, parsedBody);
       if (event.eventId !== eventIdHeader) {
+        notifyDashboard('webhook.failed', 'Webhook event ID header mismatch');
         throw new AppError(401, 'WEBHOOK_EVENT_ID_MISMATCH', 'Event ID webhook tidak cocok');
       }
-      const result = await store.processWebhook(event, parsedBody as Record<string, unknown>);
+      let result;
+      try {
+        result = await store.processWebhook(event, parsedBody as Record<string, unknown>);
+      } catch (err) {
+        notifyDashboard(
+          'webhook.failed',
+          err instanceof Error ? err.message : 'Webhook processing failed',
+        );
+        throw err;
+      }
       notifyDashboard(
         result.duplicate ? 'webhook.duplicate' : 'webhook.processed',
         event.eventType,

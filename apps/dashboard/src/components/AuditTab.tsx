@@ -213,6 +213,7 @@ export function AuditTab({
               ['fish', t('tabFish')],
               ['donor', t('tabDonors')],
               ['inventory', t('auditInventory')],
+              ['webhook', t('auditWebhooks')],
               ['export', t('auditExports')],
             ] as const
           ).map(([val, label]) => (

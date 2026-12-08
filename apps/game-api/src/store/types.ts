@@ -44,6 +44,22 @@ export interface StoreStats {
   };
   inventoryPoints: number;
   totalDonationIdr: number;
+  hungryFishCount: number;
+  topDonors: Array<{
+    id: string;
+    name: string | null;
+    tierCode: TierCode | null;
+    totalDonation: number;
+    points: number;
+    activeFish: number;
+  }>;
+  topPointEarners: Array<{
+    id: string;
+    name: string | null;
+    tierCode: TierCode | null;
+    totalDonation: number;
+    points: number;
+  }>;
   /** Activity buckets for the selected window (24 hourly or 7/30 daily); `hour` is bucket start ISO. */
   hourlyEvents: Array<{ hour: string; count: number }>;
   activityWindow?: StatsWindow;

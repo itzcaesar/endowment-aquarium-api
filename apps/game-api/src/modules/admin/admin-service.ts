@@ -1,10 +1,17 @@
 import { randomBytes } from 'node:crypto';
 
-import { accessoryCodes, colorCodes } from '@telu/contracts';
+import {
+  MIN_CUSTOM_ACCESSORY_COST,
+  accessoryCatalogPrices,
+  accessoryCodes,
+  colorCodes,
+  endowmentWebhookSchema,
+} from '@telu/contracts';
 import type { Sql, TransactionSql } from 'postgres';
 
 import { calculateHunger, moodForHunger } from '../fish/hunger-service.js';
 import { AppError } from '../../shared/errors.js';
+import type { AppStore } from '../../store/types.js';
 import type {
   AuditQuery,
   DonationListQuery,
@@ -16,6 +23,7 @@ import type {
   FishUpdateInput,
   InventoryUpdateInput,
   WebhookListQuery,
+  WebhookReplayInput,
 } from './admin-schemas.js';
 
 type Db = Sql | TransactionSql;
@@ -151,6 +159,8 @@ export class AdminService {
       })),
       colorCodes: [...colorCodes],
       accessoryCodes: [...accessoryCodes],
+      accessoryPrices: { ...accessoryCatalogPrices },
+      minCustomAccessoryCost: MIN_CUSTOM_ACCESSORY_COST,
     };
   }
 
@@ -1001,6 +1011,127 @@ export class AdminService {
       receivedAt: iso(row.received_at),
       processedAt: iso(row.processed_at),
     };
+  }
+
+  public async replayWebhook(
+    id: string,
+    input: WebhookReplayInput,
+    store: AppStore,
+    actor: AdminActor,
+    now: Date,
+  ) {
+    type WebhookRow = {
+      id: string;
+      source: string;
+      external_event_id: string;
+      event_type: string;
+      payload: Record<string, unknown> | string;
+      signature_valid: boolean;
+      status: string;
+      processing_attempts: number;
+      error_message: string | null;
+      received_at: Date | string;
+      processed_at: Date | string | null;
+    };
+    const rows = await this.sql<WebhookRow[]>`
+      select id, source, external_event_id, event_type, payload, signature_valid,
+             status::text as status, processing_attempts, error_message, received_at, processed_at
+      from webhook_events
+      where id = ${id}::uuid
+      limit 1`;
+    const row = rows[0];
+    if (!row) {
+      throw new AppError(404, 'WEBHOOK_NOT_FOUND', 'Webhook tidak ditemukan');
+    }
+    if (row.status === 'processed' || row.status === 'duplicate') {
+      throw new AppError(
+        409,
+        'WEBHOOK_ALREADY_HANDLED',
+        'Webhook sudah berhasil diproses sebelumnya',
+      );
+    }
+    const rawPayload =
+      typeof row.payload === 'string'
+        ? (JSON.parse(row.payload) as Record<string, unknown>)
+        : row.payload;
+    const parsed = endowmentWebhookSchema.safeParse(rawPayload);
+    const nextAttempts = row.processing_attempts + 1;
+    if (!parsed.success) {
+      const reasonMsg = `Payload invalid untuk replay: ${parsed.error.issues[0]?.message ?? 'unknown schema error'}`;
+      await this.sql`
+        update webhook_events
+        set processing_attempts = ${nextAttempts},
+            error_message = ${reasonMsg},
+            processed_at = ${now.toISOString()}::timestamptz
+        where id = ${id}::uuid`;
+      await this.audit(
+        this.sql,
+        actor,
+        'webhook.replay_failed',
+        'webhook',
+        id,
+        { error: reasonMsg, attempts: nextAttempts },
+        input.reason,
+      );
+      throw new AppError(422, 'INVALID_WEBHOOK_PAYLOAD', reasonMsg);
+    }
+
+    await this.sql`delete from webhook_events where id = ${id}::uuid`;
+    try {
+      const result = await store.processWebhook(parsed.data, rawPayload);
+      const updatedRows = await this.sql<WebhookRow[]>`
+        update webhook_events
+        set processing_attempts = ${nextAttempts}
+        where source = ${row.source} and external_event_id = ${row.external_event_id}
+        returning id, source, external_event_id, event_type, payload, signature_valid,
+                  status::text as status, processing_attempts, error_message, received_at, processed_at`;
+      const finalRow = updatedRows[0];
+      await this.audit(
+        this.sql,
+        actor,
+        'webhook.replay',
+        'webhook',
+        finalRow?.id ?? id,
+        {
+          externalEventId: row.external_event_id,
+          duplicate: result.duplicate,
+          attempts: nextAttempts,
+        },
+        input.reason,
+      );
+      return {
+        replayed: true,
+        duplicate: result.duplicate,
+        webhook: finalRow ? this.mapWebhookRow(finalRow) : null,
+      };
+    } catch (error) {
+      const errMessage = error instanceof Error ? error.message : 'Replay gagal';
+      await this.sql`
+        insert into webhook_events (
+          id, source, external_event_id, event_type, payload, signature_valid,
+          status, processing_attempts, error_message, received_at, processed_at
+        ) values (
+          ${row.id}::uuid, ${row.source}, ${row.external_event_id}, ${row.event_type},
+          ${JSON.stringify(rawPayload)}::jsonb, ${row.signature_valid}, 'failed',
+          ${nextAttempts}, ${errMessage}, ${new Date(row.received_at).toISOString()}::timestamptz,
+          ${now.toISOString()}::timestamptz
+        )
+        on conflict (source, external_event_id) do update set
+          status = 'failed',
+          processing_attempts = ${nextAttempts},
+          error_message = ${errMessage},
+          processed_at = ${now.toISOString()}::timestamptz`;
+      await this.audit(
+        this.sql,
+        actor,
+        'webhook.replay_failed',
+        'webhook',
+        id,
+        { error: errMessage, attempts: nextAttempts },
+        input.reason,
+      );
+      throw error;
+    }
   }
 
   public async listDonations(query: DonationListQuery) {

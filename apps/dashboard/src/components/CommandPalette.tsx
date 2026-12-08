@@ -29,6 +29,7 @@ export function CommandPalette({
   open,
   client,
   theme,
+  isMock,
   t,
   onClose,
   onNavigate,
@@ -36,6 +37,9 @@ export function CommandPalette({
   onOpenDonor,
   onNewFish,
   onSyncNik,
+  onOpenCatalog,
+  onOpenLiveFeed,
+  onOpenSimulator,
   onToggleTheme,
   onToggleLang,
   onRefresh,
@@ -44,6 +48,7 @@ export function CommandPalette({
   open: boolean;
   client: AdminClient;
   theme: 'light' | 'dark';
+  isMock?: boolean;
   t: (key: string) => string;
   onClose: () => void;
   onNavigate: (tab: TabId) => void;
@@ -51,6 +56,9 @@ export function CommandPalette({
   onOpenDonor: (donorId: string) => void;
   onNewFish: () => void;
   onSyncNik: () => void;
+  onOpenCatalog?: () => void;
+  onOpenLiveFeed?: () => void;
+  onOpenSimulator?: () => void;
   onToggleTheme: () => void;
   onToggleLang: () => void;
   onRefresh: () => void;
@@ -164,6 +172,39 @@ export function CommandPalette({
       },
       { id: 'act-new-fish', section: 'actions', label: t('newFish'), emoji: '🐟', run: onNewFish },
       { id: 'act-sync-nik', section: 'actions', label: t('syncNik'), emoji: '🪪', run: onSyncNik },
+      ...(onOpenLiveFeed
+        ? [
+            {
+              id: 'act-live-feed',
+              section: 'actions' as const,
+              label: t('drawerLiveFeed'),
+              emoji: '📡',
+              run: onOpenLiveFeed,
+            },
+          ]
+        : []),
+      ...(onOpenCatalog
+        ? [
+            {
+              id: 'act-catalog',
+              section: 'actions' as const,
+              label: t('drawerCatalog'),
+              emoji: '📚',
+              run: onOpenCatalog,
+            },
+          ]
+        : []),
+      ...(isMock && onOpenSimulator
+        ? [
+            {
+              id: 'act-simulator',
+              section: 'actions' as const,
+              label: t('drawerSimulator'),
+              emoji: '⚡',
+              run: onOpenSimulator,
+            },
+          ]
+        : []),
       {
         id: 'act-refresh',
         section: 'actions',
@@ -223,9 +264,13 @@ export function CommandPalette({
   }, [
     query,
     t,
+    isMock,
     onNavigate,
     onNewFish,
     onSyncNik,
+    onOpenCatalog,
+    onOpenLiveFeed,
+    onOpenSimulator,
     onRefresh,
     onToggleTheme,
     onToggleLang,

@@ -541,6 +541,37 @@ export class MemoryStore implements AppStore {
       },
       inventoryPoints: [...this.inventories.values()].reduce((sum, item) => sum + item.points, 0),
       totalDonationIdr: donors.reduce((sum, item) => sum + safeInt(item.totalDonation), 0),
+      hungryFishCount: activeFish.filter(
+        (item) => calculateHunger(item.hunger, item.lastFedAt ?? item.createdAt, now) < 30,
+      ).length,
+      topDonors: [...donors]
+        .filter((d) => safeInt(d.totalDonation) > 0)
+        .sort((a, b) => safeInt(b.totalDonation) - safeInt(a.totalDonation))
+        .slice(0, 8)
+        .map((d) => {
+          const aquarium = [...this.aquariums.values()].find((a) => a.donorId === d.id);
+          return {
+            id: d.id,
+            name: d.displayName,
+            tierCode: d.tierCode ? tierCodeSchema.parse(d.tierCode) : null,
+            totalDonation: safeInt(d.totalDonation),
+            points: this.inventories.get(d.id)?.points ?? 0,
+            activeFish: aquarium
+              ? activeFish.filter((f) => f.aquariumId === aquarium.id).length
+              : 0,
+          };
+        }),
+      topPointEarners: [...donors]
+        .map((d) => ({
+          id: d.id,
+          name: d.displayName,
+          tierCode: d.tierCode ? tierCodeSchema.parse(d.tierCode) : null,
+          totalDonation: safeInt(d.totalDonation),
+          points: this.inventories.get(d.id)?.points ?? 0,
+        }))
+        .filter((d) => d.points > 0)
+        .sort((a, b) => b.points - a.points || b.totalDonation - a.totalDonation)
+        .slice(0, 8),
       activityWindow: window,
       hourlyEvents: eventBuckets(
         now,

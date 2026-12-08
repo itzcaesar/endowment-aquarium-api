@@ -14,14 +14,18 @@ import teluAvatarUrl from './assets/telu-avatar.png';
 import { LiquidGlassSurface, OceanBackdrop } from './components/LiquidGlass';
 import { OverviewTab } from './components/OverviewTab';
 import {
+  ActivityIcon,
+  BoltIcon,
   ChevronDownIcon,
   CloseIcon,
+  CopyIcon,
   Drawer,
   DrawerSkeleton,
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
   IosSwitch,
+  LayersIcon,
   LockIcon,
   LogOutIcon,
   MoonIcon,
@@ -35,6 +39,7 @@ import {
 import { STRINGS, timeFormat } from './i18n';
 import type {
   AdminCatalog,
+  AdminFish,
   AdminWebhook,
   AuditEntry,
   BigAquariumResponse,
@@ -43,6 +48,8 @@ import type {
   DonorFilters,
   FishFilters,
   Lang,
+  LiveEventEntry,
+  Paginated,
   StatsWindow,
   StreamStatus,
   TabId,
@@ -82,6 +89,15 @@ const AuditDetailDrawer = lazy(() =>
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
 );
+const CatalogDrawer = lazy(() =>
+  import('./components/OpsDrawers').then((m) => ({ default: m.CatalogDrawer })),
+);
+const LiveFeedDrawer = lazy(() =>
+  import('./components/OpsDrawers').then((m) => ({ default: m.LiveFeedDrawer })),
+);
+const MockSimulatorDrawer = lazy(() =>
+  import('./components/OpsDrawers').then((m) => ({ default: m.MockSimulatorDrawer })),
+);
 
 const TOKEN_KEY = 'aquarium-admin-token';
 const ACTOR_KEY = 'aquarium-admin-actor';
@@ -105,7 +121,10 @@ type DrawerState =
   | { kind: 'donor-detail'; donorId: string }
   | { kind: 'sync-nik' }
   | { kind: 'webhook-detail'; webhook: AdminWebhook }
-  | { kind: 'audit-detail'; entry: AuditEntry };
+  | { kind: 'audit-detail'; entry: AuditEntry }
+  | { kind: 'catalog' }
+  | { kind: 'live-feed' }
+  | { kind: 'mock-simulator' };
 
 function readSession(key: string): string | null {
   try {
@@ -141,18 +160,101 @@ function writePref(key: string, value: string): void {
 }
 
 function initialTab(): TabId {
-  const hash = window.location.hash.slice(1);
+  const params = new URLSearchParams(window.location.search);
+  const candidate = params.get('tab') || window.location.hash.slice(1);
   if (
-    hash === 'fish' ||
-    hash === 'donors' ||
-    hash === 'donations' ||
-    hash === 'webhooks' ||
-    hash === 'audit' ||
-    hash === 'overview'
+    candidate === 'fish' ||
+    candidate === 'donors' ||
+    candidate === 'donations' ||
+    candidate === 'webhooks' ||
+    candidate === 'audit' ||
+    candidate === 'overview'
   ) {
-    return hash;
+    return candidate;
   }
   return 'overview';
+}
+
+function readUrlFilters() {
+  const params = new URLSearchParams(window.location.search);
+  const tab = initialTab();
+  const fish: FishFilters = {
+    search: tab === 'fish' ? (params.get('q') ?? '') : '',
+    tier: tab === 'fish' ? (params.get('tier') ?? '') : '',
+    species: tab === 'fish' ? (params.get('species') ?? '') : '',
+    status:
+      tab === 'fish' &&
+      (params.get('status') === 'active' ||
+        params.get('status') === 'inactive' ||
+        params.get('status') === 'all')
+        ? (params.get('status') as FishFilters['status'])
+        : 'active',
+    source:
+      tab === 'fish' &&
+      (params.get('source') === 'all' ||
+        params.get('source') === 'endowment_sync' ||
+        params.get('source') === 'donation' ||
+        params.get('source') === 'admin')
+        ? (params.get('source') as FishFilters['source'])
+        : 'all',
+    mood:
+      tab === 'fish' &&
+      (params.get('mood') === 'all' ||
+        params.get('mood') === 'hungry' ||
+        params.get('mood') === 'neutral' ||
+        params.get('mood') === 'happy')
+        ? (params.get('mood') as FishFilters['mood'])
+        : 'all',
+  };
+  const donors: DonorFilters = {
+    search: tab === 'donors' ? (params.get('q') ?? '') : '',
+    tier: tab === 'donors' ? (params.get('tier') ?? '') : '',
+    source:
+      tab === 'donors' &&
+      (params.get('source') === 'all' ||
+        params.get('source') === 'nik' ||
+        params.get('source') === 'webhook')
+        ? (params.get('source') as DonorFilters['source'])
+        : 'all',
+    sort:
+      tab === 'donors' &&
+      (params.get('sort') === 'newest' ||
+        params.get('sort') === 'donation_desc' ||
+        params.get('sort') === 'points_desc' ||
+        params.get('sort') === 'synced_desc')
+        ? (params.get('sort') as DonorFilters['sort'])
+        : 'newest',
+  };
+  const donations: DonationFilters = {
+    search: tab === 'donations' ? (params.get('q') ?? '') : '',
+    status:
+      tab === 'donations' &&
+      (params.get('status') === 'all' ||
+        params.get('status') === 'confirmed' ||
+        params.get('status') === 'refunded')
+        ? (params.get('status') as DonationFilters['status'])
+        : 'all',
+    source:
+      tab === 'donations' &&
+      (params.get('source') === 'all' ||
+        params.get('source') === 'nik' ||
+        params.get('source') === 'webhook')
+        ? (params.get('source') as DonationFilters['source'])
+        : 'all',
+  };
+  const webhooks: WebhookFilters = {
+    status:
+      tab === 'webhooks' &&
+      (params.get('status') === 'all' ||
+        params.get('status') === 'failed' ||
+        params.get('status') === 'duplicate' ||
+        params.get('status') === 'processed' ||
+        params.get('status') === 'received')
+        ? (params.get('status') as WebhookFilters['status'])
+        : 'all',
+    search: tab === 'webhooks' ? (params.get('q') ?? '') : '',
+  };
+  return { fish, donors, donations, webhooks };
 }
 
 export function App() {
@@ -185,29 +287,16 @@ export function App() {
   const [bannerError, setBannerError] = useState('');
   const [refreshSignal, setRefreshSignal] = useState(0);
 
-  const [fishFilters, setFishFilters] = useState<FishFilters>({
-    search: '',
-    tier: '',
-    species: '',
-    status: 'active',
-    source: 'all',
-    mood: 'all',
-  });
-  const [donorFilters, setDonorFilters] = useState<DonorFilters>({
-    search: '',
-    tier: '',
-    source: 'all',
-    sort: 'newest',
-  });
-  const [donationFilters, setDonationFilters] = useState<DonationFilters>({
-    search: '',
-    status: 'all',
-    source: 'all',
-  });
-  const [webhookFilters, setWebhookFilters] = useState<WebhookFilters>({
-    status: 'all',
-    search: '',
-  });
+  const initialUrlFilters = useMemo(() => readUrlFilters(), []);
+  const [fishFilters, setFishFilters] = useState<FishFilters>(initialUrlFilters.fish);
+  const [donorFilters, setDonorFilters] = useState<DonorFilters>(initialUrlFilters.donors);
+  const [donationFilters, setDonationFilters] = useState<DonationFilters>(
+    initialUrlFilters.donations,
+  );
+  const [webhookFilters, setWebhookFilters] = useState<WebhookFilters>(initialUrlFilters.webhooks);
+  const [liveEvents, setLiveEvents] = useState<LiveEventEntry[]>([]);
+  const [hasUnseenAlert, setHasUnseenAlert] = useState(false);
+  const [feedingHungry, setFeedingHungry] = useState(false);
 
   const [drawer, setDrawer] = useState<DrawerState>({ kind: 'none' });
   const [toastState, setToastState] = useState<{
@@ -365,17 +454,67 @@ export function App() {
   }, [token, autoRefresh, activeTab, drawer.kind, loadStats]);
 
   useEffect(() => {
+    const params = new URLSearchParams();
+    if (activeTab !== 'overview') params.set('tab', activeTab);
+    if (activeTab === 'fish') {
+      if (fishFilters.search) params.set('q', fishFilters.search);
+      if (fishFilters.tier) params.set('tier', fishFilters.tier);
+      if (fishFilters.species) params.set('species', fishFilters.species);
+      if (fishFilters.status !== 'active') params.set('status', fishFilters.status);
+      if (fishFilters.source !== 'all') params.set('source', fishFilters.source);
+      if (fishFilters.mood !== 'all') params.set('mood', fishFilters.mood);
+    } else if (activeTab === 'donors') {
+      if (donorFilters.search) params.set('q', donorFilters.search);
+      if (donorFilters.tier) params.set('tier', donorFilters.tier);
+      if (donorFilters.source !== 'all') params.set('source', donorFilters.source);
+      if (donorFilters.sort !== 'newest') params.set('sort', donorFilters.sort);
+    } else if (activeTab === 'donations') {
+      if (donationFilters.search) params.set('q', donationFilters.search);
+      if (donationFilters.status !== 'all') params.set('status', donationFilters.status);
+      if (donationFilters.source !== 'all') params.set('source', donationFilters.source);
+    } else if (activeTab === 'webhooks') {
+      if (webhookFilters.status !== 'all') params.set('status', webhookFilters.status);
+      if (webhookFilters.search) params.set('q', webhookFilters.search);
+    }
+    const qs = params.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}#${activeTab}`;
+    if (window.location.href !== new URL(nextUrl, window.location.origin).href) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [activeTab, fishFilters, donorFilters, donationFilters, webhookFilters]);
+
+  useEffect(() => {
     if (!token || !autoRefresh) {
       setStreamStatus('off');
       return;
     }
-    return client.subscribeStream(() => {
+    return client.subscribeStream((eventName, payload) => {
+      if (eventName === 'update' && payload && typeof payload === 'object') {
+        const record = payload as { type?: string; reason?: string; at?: string };
+        const type = record.type ?? 'update';
+        const isAlert = type === 'webhook.failed';
+        const entry: LiveEventEntry = {
+          id: `${record.at ?? Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          type,
+          reason: record.reason,
+          at: record.at ?? new Date().toISOString(),
+          kind: isAlert ? 'alert' : 'mutation',
+        };
+        setLiveEvents((prev) => [entry, ...prev].slice(0, 50));
+        if (isAlert) {
+          setHasUnseenAlert(true);
+          showToast(
+            `${t('webhookFailedAlert')}${record.reason ? `: ${record.reason}` : ''}`,
+            'critical',
+          );
+        }
+      }
       if (!document.hidden) {
         void loadStatsRef.current();
         setRefreshSignal((s) => s + 1);
       }
     }, setStreamStatus);
-  }, [token, autoRefresh, client]);
+  }, [token, autoRefresh, client, showToast, t]);
 
   useEffect(() => {
     if (!token) return;
@@ -501,6 +640,40 @@ export function App() {
     [ensureCatalog],
   );
 
+  const openCatalog = useCallback(async () => {
+    const cat = await ensureCatalog();
+    if (cat) setDrawer({ kind: 'catalog' });
+  }, [ensureCatalog]);
+
+  const feedAllHungry = useCallback(async () => {
+    setFeedingHungry(true);
+    try {
+      const hungry = await client.request<Paginated<AdminFish>>(
+        'GET',
+        '/fish?status=active&mood=hungry&pageSize=100',
+      );
+      if (hungry.items.length === 0) {
+        showToast('All active fish are already fed');
+        await loadStats();
+        return;
+      }
+      const res = await client.request<{ updatedCount: number }>('POST', '/fish/batch', {
+        action: 'feed',
+        fishIds: hungry.items.map((f) => f.id),
+        reason: 'Feed all hungry fish from Overview alert',
+      });
+      showToast(`Fed ${res.updatedCount} hungry fish`);
+      setRefreshSignal((s) => s + 1);
+      await loadStats();
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'UNAUTHORIZED') {
+        showToast(err instanceof Error ? err.message : 'Feed failed', 'critical');
+      }
+    } finally {
+      setFeedingHungry(false);
+    }
+  }, [client, loadStats, showToast]);
+
   async function handleSignIn(e: FormEvent) {
     e.preventDefault();
     const nextToken = gateTokenInput.trim();
@@ -578,7 +751,13 @@ export function App() {
               ? t('drawerWebhookDetail')
               : drawer.kind === 'audit-detail'
                 ? t('drawerAuditDetail')
-                : '';
+                : drawer.kind === 'catalog'
+                  ? t('drawerCatalog')
+                  : drawer.kind === 'live-feed'
+                    ? t('drawerLiveFeed')
+                    : drawer.kind === 'mock-simulator'
+                      ? t('drawerSimulator')
+                      : '';
 
   const syncTone = bannerError ? 'is-error' : autoRefresh ? 'is-live' : 'is-paused';
   const trimmedTokenLength = gateTokenInput.trim().length;
@@ -765,6 +944,47 @@ export function App() {
             <button
               type="button"
               className="glass-icon-btn"
+              aria-label={t('drawerLiveFeed')}
+              title={t('drawerLiveFeed')}
+              onClick={() => {
+                setHasUnseenAlert(false);
+                setDrawer({ kind: 'live-feed' });
+              }}
+            >
+              <ActivityIcon />
+              {(hasUnseenAlert || streamStatus === 'live') && (
+                <span
+                  className={`live-dot-badge ${hasUnseenAlert ? 'is-alert' : ''}`}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="glass-icon-btn"
+              aria-label={t('drawerCatalog')}
+              title={t('drawerCatalog')}
+              onClick={() => void openCatalog()}
+            >
+              <LayersIcon />
+            </button>
+
+            {isMock && (
+              <button
+                type="button"
+                className="glass-icon-btn"
+                aria-label={t('drawerSimulator')}
+                title={t('drawerSimulator')}
+                onClick={() => setDrawer({ kind: 'mock-simulator' })}
+              >
+                <BoltIcon />
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="glass-icon-btn"
               aria-label={`${t('quickOpenTitle')} (⌘K / Ctrl+K)`}
               title={`${t('quickOpenTitle')} (⌘K / Ctrl+K)`}
               onClick={() => setPaletteOpen(true)}
@@ -862,6 +1082,34 @@ export function App() {
 
                   <div className="popover-sep" />
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="popover-item"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      void openCatalog();
+                    }}
+                  >
+                    <span>{t('catalogBtn')}</span>
+                    <LayersIcon />
+                  </button>
+
+                  {isMock && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setDrawer({ kind: 'mock-simulator' });
+                      }}
+                    >
+                      <span>{t('simulateBtn')}</span>
+                      <BoltIcon />
+                    </button>
+                  )}
+
                   <a
                     href="/docs/"
                     target="_blank"
@@ -922,6 +1170,19 @@ export function App() {
             )}
             <button
               type="button"
+              className="secondary small"
+              title={t('copyViewUrl')}
+              aria-label={t('copyViewUrl')}
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(window.location.href)
+                  .then(() => showToast(t('copied')));
+              }}
+            >
+              <CopyIcon />
+            </button>
+            <button
+              type="button"
               className="secondary small refresh-pill"
               aria-busy={refreshing}
               onClick={() => {
@@ -964,6 +1225,9 @@ export function App() {
             onReloadExhibition={() => void loadExhibition()}
             onNavigate={handleNavigate}
             onOpenFish={(fishId) => void openFishEditor(fishId)}
+            onOpenDonor={(donorId) => void openDonorDetail(donorId)}
+            onFeedAllHungry={feedAllHungry}
+            feedingHungry={feedingHungry}
           />
         )}
 
@@ -1139,11 +1403,17 @@ export function App() {
           )}
           {drawer.kind === 'webhook-detail' && (
             <WebhookDetailDrawer
+              client={client}
               webhook={drawer.webhook}
               t={t}
               onSearchDonation={(donationRef) => {
                 setDrawer({ kind: 'none' });
                 handleNavigate('donations', { donations: { search: donationRef } });
+              }}
+              onReplayed={(next) => {
+                setDrawer({ kind: 'webhook-detail', webhook: next });
+                setRefreshSignal((s) => s + 1);
+                void loadStats();
               }}
               onToast={showToast}
             />
@@ -1157,6 +1427,29 @@ export function App() {
               onToast={showToast}
             />
           )}
+          {drawer.kind === 'catalog' && catalog && <CatalogDrawer catalog={catalog} />}
+          {drawer.kind === 'live-feed' && (
+            <LiveFeedDrawer
+              liveEvents={liveEvents}
+              recentEvents={overviewData?.stats?.recentEvents ?? []}
+              lang={lang}
+              onClear={() => setLiveEvents([])}
+              onNavigateToSlug={(publicSlug) => {
+                setDrawer({ kind: 'none' });
+                handleNavigate('fish', { fish: { search: publicSlug, status: 'all' } });
+              }}
+            />
+          )}
+          {drawer.kind === 'mock-simulator' && (
+            <MockSimulatorDrawer
+              client={client}
+              onSimulated={() => {
+                setRefreshSignal((s) => s + 1);
+                void loadStats();
+              }}
+              onToast={showToast}
+            />
+          )}
         </Suspense>
       </Drawer>
 
@@ -1166,6 +1459,7 @@ export function App() {
             open={paletteOpen}
             client={client}
             theme={theme}
+            isMock={isMock}
             t={t}
             onClose={() => setPaletteOpen(false)}
             onNavigate={(tab) => switchTab(tab)}
@@ -1173,6 +1467,12 @@ export function App() {
             onOpenDonor={(donorId) => void openDonorDetail(donorId)}
             onNewFish={() => void openFishCreator(null)}
             onSyncNik={() => setDrawer({ kind: 'sync-nik' })}
+            onOpenCatalog={() => void openCatalog()}
+            onOpenLiveFeed={() => {
+              setHasUnseenAlert(false);
+              setDrawer({ kind: 'live-feed' });
+            }}
+            onOpenSimulator={() => setDrawer({ kind: 'mock-simulator' })}
             onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
             onToggleLang={() => setLang((prev) => (prev === 'en' ? 'id' : 'en'))}
             onRefresh={() => {

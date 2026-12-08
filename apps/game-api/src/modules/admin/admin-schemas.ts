@@ -114,10 +114,30 @@ export const donationListQuerySchema = z.object({
 
 export const auditQuerySchema = z.object({
   ...pageQuery,
-  targetType: z.enum(['fish', 'donor', 'inventory', 'export']).optional(),
+  targetType: z.enum(['fish', 'donor', 'inventory', 'webhook', 'export']).optional(),
   targetId: z.string().max(64).optional(),
   search: z.string().trim().max(100).optional(),
 });
+
+export const webhookReplaySchema = z.object({ reason }).strict();
+
+export const mockSimulateSchema = z
+  .object({
+    scenario: z.enum([
+      'donation_confirmed',
+      'tier_upgrade',
+      'donation_refunded',
+      'invalid_signature',
+      'below_min_tier',
+    ]),
+    donorName: z.string().trim().min(1).max(150).optional(),
+    donorExternalId: z.string().trim().min(1).max(120).optional(),
+    donationId: z.string().trim().min(1).max(120).optional(),
+    amount: z.number().int().min(1_000).max(1_000_000_000).optional(),
+    email: z.email().optional(),
+    showName: z.boolean().optional(),
+  })
+  .strict();
 
 export const resyncSchema = z.object({ reason }).strict();
 
@@ -141,3 +161,5 @@ export type InventoryUpdateInput = z.infer<typeof inventoryUpdateSchema>;
 export type DonationListQuery = z.infer<typeof donationListQuerySchema>;
 export type AuditQuery = z.infer<typeof auditQuerySchema>;
 export type WebhookListQuery = z.infer<typeof webhookListQuerySchema>;
+export type WebhookReplayInput = z.infer<typeof webhookReplaySchema>;
+export type MockSimulateInput = z.infer<typeof mockSimulateSchema>;

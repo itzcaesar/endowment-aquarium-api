@@ -278,6 +278,12 @@ describe('operations dashboard', () => {
       expect(data.stats.hourlyEvents.at(-1).count).toBe(1);
       expect(data.stats.recentEvents[0]).toMatchObject({ eventType: 'fish.created' });
       expect(data.stats.inventoryPoints).toBe(3_000);
+      expect(data.stats.hungryFishCount).toBe(0);
+      expect(data.stats.topDonors[0]).toMatchObject({
+        totalDonation: 30_000_000,
+        tierCode: 'LEGENDARY',
+      });
+      expect(data.stats.topPointEarners[0]).toMatchObject({ points: 3_000 });
 
       // Brute-force protection locks out repeated invalid admin tokens.
       resetAdminAuthLimiter();

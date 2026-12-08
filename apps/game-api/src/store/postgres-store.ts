@@ -694,45 +694,100 @@ export class PostgresStore implements AppStore {
             from game_events
             where created_at >= ${windowStart}::timestamptz
             group by 1`;
-    const [donorRows, tierRows, donationRows, webhookRows, pointRows, hourlyRows, recentRows] =
-      await Promise.all([
-        sqlClient<{ total: number; nik_synced: number; synced_24h: number; total_idr: string }[]>`
+    const nowIso = now.toISOString();
+    const [
+      donorRows,
+      tierRows,
+      donationRows,
+      webhookRows,
+      pointRows,
+      hungryRows,
+      topDonorRows,
+      topPointsRows,
+      hourlyRows,
+      recentRows,
+    ] = await Promise.all([
+      sqlClient<{ total: number; nik_synced: number; synced_24h: number; total_idr: string }[]>`
           select count(*)::int as total,
                  count(nik)::int as nik_synced,
                  count(*) filter (where last_synced_at >= ${dayAgo}::timestamptz)::int as synced_24h,
                  coalesce(sum(total_donation), 0)::text as total_idr
           from donors`,
-        sqlClient<{ code: string; count: number }[]>`
+      sqlClient<{ code: string; count: number }[]>`
           select t.code, count(f.id)::int as count
           from fish_tiers t
           left join fish f on f.tier_code = t.code and f.is_active
           group by t.code, t.rarity_order
           order by t.rarity_order`,
-        sqlClient<{ status: string; count: number }[]>`
+      sqlClient<{ status: string; count: number }[]>`
           select status::text as status, count(*)::int as count from donations group by status`,
-        sqlClient<{ status: string; count: number; last_24h: number }[]>`
+      sqlClient<{ status: string; count: number; last_24h: number }[]>`
           select status::text as status, count(*)::int as count,
                  count(*) filter (where received_at >= ${dayAgo}::timestamptz)::int as last_24h
           from webhook_events group by status`,
-        sqlClient<{ points: string }[]>`
+      sqlClient<{ points: string }[]>`
           select coalesce(sum(points), 0)::text as points from player_inventory`,
-        bucketsQuery,
-        sqlClient<
-          {
-            id: string;
-            event_type: string;
-            tier_code: string | null;
-            public_slug: string;
-            created_at: Date | string;
-          }[]
-        >`
+      sqlClient<{ count: number }[]>`
+          select count(*)::int as count
+          from fish
+          where is_active
+            and greatest(
+              0,
+              hunger - floor(
+                greatest(0, extract(epoch from (${nowIso}::timestamptz - coalesce(last_fed_at, created_at))) / 3600)
+              )::int * 5
+            ) < 30`,
+      sqlClient<
+        {
+          id: string;
+          display_name: string | null;
+          tier: string | null;
+          total_donation: string;
+          points: number | null;
+          active_fish: number;
+        }[]
+      >`
+          select d.id, d.display_name, d.tier, d.total_donation::text,
+                 i.points,
+                 (select count(*)::int from fish f where f.aquarium_id = a.id and f.is_active) as active_fish
+          from donors d
+          left join aquariums a on a.donor_id = d.id
+          left join player_inventory i on i.donor_id = d.id
+          where d.total_donation > 0
+          order by d.total_donation desc, d.created_at asc
+          limit 8`,
+      sqlClient<
+        {
+          id: string;
+          display_name: string | null;
+          tier: string | null;
+          total_donation: string;
+          points: number;
+        }[]
+      >`
+          select d.id, d.display_name, d.tier, d.total_donation::text, i.points
+          from donors d
+          join player_inventory i on i.donor_id = d.id
+          where i.points > 0
+          order by i.points desc, d.total_donation desc
+          limit 8`,
+      bucketsQuery,
+      sqlClient<
+        {
+          id: string;
+          event_type: string;
+          tier_code: string | null;
+          public_slug: string;
+          created_at: Date | string;
+        }[]
+      >`
           select e.id::text as id, e.event_type, f.tier_code, a.public_slug, e.created_at
           from game_events e
           join aquariums a on a.id = e.aquarium_id
           left join fish f on f.id = e.fish_id
           order by e.id desc
           limit 12`,
-      ]);
+    ]);
 
     const donors = donorRows[0];
     const countFor = (rows: { status: string; count: number }[], status: string) =>
@@ -760,6 +815,22 @@ export class PostgresStore implements AppStore {
       },
       inventoryPoints: safeInt(pointRows[0]?.points ?? '0'),
       totalDonationIdr: safeInt(donors?.total_idr ?? '0'),
+      hungryFishCount: hungryRows[0]?.count ?? 0,
+      topDonors: topDonorRows.map((row) => ({
+        id: row.id,
+        name: row.display_name,
+        tierCode: row.tier ? tierCodeSchema.parse(row.tier) : null,
+        totalDonation: safeInt(row.total_donation),
+        points: row.points ?? 0,
+        activeFish: row.active_fish,
+      })),
+      topPointEarners: topPointsRows.map((row) => ({
+        id: row.id,
+        name: row.display_name,
+        tierCode: row.tier ? tierCodeSchema.parse(row.tier) : null,
+        totalDonation: safeInt(row.total_donation),
+        points: row.points,
+      })),
       activityWindow: window,
       hourlyEvents: eventBucketsFromAggregates(now, window, hourlyRows),
       recentEvents: recentRows.map((row) => ({

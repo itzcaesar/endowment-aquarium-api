@@ -50,6 +50,22 @@ export interface DashboardStatsResponse {
     };
     inventoryPoints: number;
     totalDonationIdr: number;
+    hungryFishCount?: number;
+    topDonors?: Array<{
+      id: string;
+      name: string | null;
+      tierCode: TierCode | null;
+      totalDonation: number;
+      points: number;
+      activeFish: number;
+    }>;
+    topPointEarners?: Array<{
+      id: string;
+      name: string | null;
+      tierCode: TierCode | null;
+      totalDonation: number;
+      points: number;
+    }>;
     activityWindow?: StatsWindow;
     hourlyEvents: Array<{ hour: string; count: number }>;
     recentEvents: Array<{
@@ -89,6 +105,8 @@ export interface AdminCatalog {
   }>;
   colorCodes: string[];
   accessoryCodes: string[];
+  accessoryPrices?: Record<string, number>;
+  minCustomAccessoryCost?: number;
 }
 
 export interface AdminFish {
@@ -217,12 +235,20 @@ export interface AdminDonation {
 export interface AuditEntry {
   id: number;
   action: string;
-  targetType: 'fish' | 'donor' | 'inventory' | 'export';
+  targetType: 'fish' | 'donor' | 'inventory' | 'webhook' | 'export';
   targetId: string;
   changes: Record<string, unknown>;
   reason: string | null;
   actorIp: string | null;
   createdAt: string;
+}
+
+export interface LiveEventEntry {
+  id: string;
+  type: string;
+  reason?: string;
+  at: string;
+  kind: 'alert' | 'mutation' | 'system';
 }
 
 export interface FishFilters {
